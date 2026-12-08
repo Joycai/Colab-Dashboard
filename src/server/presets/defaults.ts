@@ -2,6 +2,8 @@ import 'server-only';
 import {
   DEFAULT_HF_GGUF_LLM_DEPLOYMENT,
   DEFAULT_MINIMAX_H3_DEPLOYMENT,
+  DEFAULT_MINIMAX_H3_IMAGE_DEPLOYMENT,
+  DEFAULT_QWEN_IMAGE_EDIT_2511_DEPLOYMENT,
 } from '@/lib/schemas/deployment';
 import type { InstancePreset } from '@/lib/schemas/preset';
 
@@ -21,6 +23,36 @@ export function createBuiltinDeploymentPresets(
       pinned: true,
       isDefault: true,
       deployment: { ...DEFAULT_MINIMAX_H3_DEPLOYMENT },
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    },
+    {
+      id: 'preset-minimax-h3-image-deploy',
+      name: 'MiniMax-H3-Image 4K 生图与多图编辑',
+      description:
+        'ComfyUI + Comfy-Org/MiniMax-H3-Image 社区整合方案，原生 16MP/4K 出图、6-Step CFG-1 极速采样、最多 16 图参考编辑与 Drive 权重复用',
+      sessionNamePrefix: 'minimax-img',
+      acceleratorType: 'gpu',
+      acceleratorModel: 'A100',
+      highMem: true,
+      pinned: true,
+      isDefault: true,
+      deployment: { ...DEFAULT_MINIMAX_H3_IMAGE_DEPLOYMENT },
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    },
+    {
+      id: 'preset-qwen-image-edit-2511-deploy',
+      name: 'Qwen-Image-Edit-2511 换人/换装/一致性',
+      description:
+        'ComfyUI + Qwen-Image-Edit-2511 社区 LoRA 整合套件（4步 Lightning + BFS 换头 + 多视角一致性 + 服装提取），L4 24GB 即可流畅运行',
+      sessionNamePrefix: 'qwen-edit',
+      acceleratorType: 'gpu',
+      acceleratorModel: 'L4',
+      highMem: false,
+      pinned: true,
+      isDefault: true,
+      deployment: { ...DEFAULT_QWEN_IMAGE_EDIT_2511_DEPLOYMENT },
       createdAt: nowIso,
       updatedAt: nowIso,
     },

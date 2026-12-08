@@ -6,6 +6,9 @@ import { useConsole } from '@/components/console-provider';
 import { ApiClientError, apiRequest } from '@/lib/api-client';
 import { getHfGgufLlmGpuProfile } from '@/lib/deployments/hf-gguf-llm';
 import { getMiniMaxH3GpuProfile } from '@/lib/deployments/minimax-h3';
+import { getMiniMaxH3ImageGpuProfile } from '@/lib/deployments/minimax-h3-image';
+import { getQwenEdit2511GpuProfile } from '@/lib/deployments/qwen-image-edit-2511';
+import type { DeploymentTemplateId } from '@/lib/schemas/deployment';
 import {
   type AcceleratorType,
   GPU_MODELS,
@@ -19,7 +22,7 @@ const MINIMAX_GPU_OPTIONS = ['G4', 'H100', 'A100', 'L4'] as const;
 const LLM_GPU_OPTIONS = ['G4', 'H100', 'A100', 'L4', 'T4'] as const;
 
 function getDeployProfileSummary(
-  templateId: 'minimax-h3' | 'hf-gguf-llm',
+  templateId: DeploymentTemplateId,
   gpuModel: string,
 ) {
   if (templateId === 'hf-gguf-llm') {
@@ -31,6 +34,28 @@ function getDeployProfileSummary(
       vramLabel: p.vramLabel,
       recommendedDriveMode: p.recommendedDriveMode,
       matchLabel: `${p.recommendedQuant} · ${p.recommendedCtxSize} ctx`,
+    };
+  }
+  if (templateId === 'minimax-h3-image') {
+    const p = getMiniMaxH3ImageGpuProfile(gpuModel);
+    return {
+      gpuModel: p.gpuModel,
+      supportsHighMem: p.supportsHighMem,
+      recommendedHighMem: p.recommendedHighMem,
+      vramLabel: p.vramLabel,
+      recommendedDriveMode: p.recommendedDriveMode,
+      matchLabel: `${p.ditPrecision} · 6-Step CFG-1`,
+    };
+  }
+  if (templateId === 'qwen-image-edit-2511') {
+    const p = getQwenEdit2511GpuProfile(gpuModel);
+    return {
+      gpuModel: p.gpuModel,
+      supportsHighMem: p.supportsHighMem,
+      recommendedHighMem: p.recommendedHighMem,
+      vramLabel: p.vramLabel,
+      recommendedDriveMode: p.recommendedDriveMode,
+      matchLabel: `${p.ditPrecision} · 4-Step Lightning`,
     };
   }
   const p = getMiniMaxH3GpuProfile(gpuModel);
@@ -133,7 +158,8 @@ export function LaunchInstanceModal() {
       )
     : null;
   const activeDeployGpuOptions =
-    activePreset?.deployment?.templateId === 'hf-gguf-llm'
+    activePreset?.deployment?.templateId === 'hf-gguf-llm' ||
+    activePreset?.deployment?.templateId === 'qwen-image-edit-2511'
       ? LLM_GPU_OPTIONS
       : MINIMAX_GPU_OPTIONS;
 

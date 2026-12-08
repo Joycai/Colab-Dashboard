@@ -159,6 +159,7 @@ export function StudioGallery({
                 { id: 'all', label: '全部' },
                 { id: 'video', label: '视频' },
                 { id: 'image', label: '图片' },
+                { id: 'character', label: '换人换装' },
               ] as const
             ).map((tab) => (
               <button
@@ -184,7 +185,7 @@ export function StudioGallery({
               暂无本地生成记录
             </p>
             <p className="max-w-sm text-[11px] text-slate-400">
-              在左侧上传参考图并输入描述，生成完成后的视频将自动下载至此并支持播放与导出。
+              在左侧上传参考图或输入提示词，生成完成后的视频与高清图片将自动下载至此并支持播放、预览与导出。
             </p>
           </div>
         ) : (
@@ -239,10 +240,16 @@ export function StudioGallery({
                         )}
 
                         <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase text-slate-700">
-                          {job.params.mode} · {job.params.turboMode}
+                          {job.params.modelId === 'qwen-image-edit-2511'
+                            ? `Qwen-2511 · ${job.params.mode} · ${job.params.steps} 步`
+                            : job.params.modelId === 'minimax-h3-image'
+                              ? `H3-Image · ${job.params.mode} · ${job.params.steps} 步`
+                              : `${job.params.mode} · ${job.params.turboMode}${job.params.enableCharacterSwapLora ? ' · Swap-LoRA' : ''}`}
                         </span>
                         <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] text-slate-600">
-                          {job.params.width}×{job.params.height}
+                          {job.params.width === 0 && job.params.height === 0
+                            ? '自动尺寸'
+                            : `${job.params.width}×${job.params.height}`}
                         </span>
                         {job.gpuModel && (
                           <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] text-slate-600">
@@ -280,6 +287,11 @@ export function StudioGallery({
                             rel="noopener noreferrer"
                             className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] text-slate-600 hover:bg-slate-100"
                           >
+                            {asset.kind === 'video' ? (
+                              <Film className="h-2.5 w-2.5 text-indigo-600" />
+                            ) : (
+                              <ImageIcon className="h-2.5 w-2.5 text-slate-500" />
+                            )}
                             <span>#{idx + 1}</span>
                             <span className="max-w-[100px] truncate">
                               {asset.filename}

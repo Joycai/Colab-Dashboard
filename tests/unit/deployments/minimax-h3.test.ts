@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
+  MINIMAX_H3_CHARACTER_SWAP_LORA_FILENAME,
+  MINIMAX_H3_CHARACTER_SWAP_LORA_REPO,
   MINIMAX_H3_GPU_PROFILES,
   MINIMAX_H3_HF_REPO,
   generateMiniMaxH3CliSteps,
@@ -163,5 +165,53 @@ describe('MiniMax-H3 deployment module', () => {
     });
     expect(advice.some((a) => a.id === 'scoped-sage-attention')).toBe(true);
     expect(advice.find((a) => a.id === 'turbo-lora')?.pitfall).toBeTruthy();
+  });
+
+  it('appends Simzy/MiniMax-H3-Character-Swap-LoRA with staged download when enabled', () => {
+    const files = resolveMiniMaxH3Files('A100', {
+      ...DEFAULT_MINIMAX_H3_DEPLOYMENT,
+      workflow: 'ref2va',
+      turboMode: 'turbo-4step',
+      enableCharacterSwapLora: true,
+    });
+
+    const swapEntry = files.find(
+      (f) => f.filename === MINIMAX_H3_CHARACTER_SWAP_LORA_FILENAME,
+    );
+    expect(swapEntry).toBeDefined();
+    expect(swapEntry?.repoId).toBe(MINIMAX_H3_CHARACTER_SWAP_LORA_REPO);
+    expect(swapEntry?.comfySubdir).toBe('loras');
+    expect(swapEntry?.fallbackPattern).toBeTruthy();
+
+    const py = generateMiniMaxH3PythonScript('A100', {
+      ...DEFAULT_MINIMAX_H3_DEPLOYMENT,
+      workflow: 'ref2va',
+      enableCharacterSwapLora: true,
+    });
+    expect(py).toContain(MINIMAX_H3_CHARACTER_SWAP_LORA_REPO);
+    expect(py).toContain('_hf_stage');
+    expect(py).toContain('HfApi');
+    expect(py).not.toContain('--use-sage-attention');
+
+    const nb = generateMiniMaxH3Notebook('A100', {
+      ...DEFAULT_MINIMAX_H3_DEPLOYMENT,
+      workflow: 'ref2va',
+      enableCharacterSwapLora: true,
+    });
+    expect(nb).toContain(MINIMAX_H3_CHARACTER_SWAP_LORA_FILENAME);
+    expect(nb).toContain('_hf_stage');
+    expect(nb).not.toContain('--use-sage-attention');
+
+    // Verify hf_transfer env vars precede huggingface_hub import in both Python script and Notebook Cell 3
+    expect(py.indexOf('HF_HUB_ENABLE_HF_TRANSFER')).toBeLessThan(
+      py.indexOf('from huggingface_hub import'),
+    );
+    const parsedNb = JSON.parse(nb) as {
+      cells: Array<{ source: string[] }>;
+    };
+    const cell3Text = parsedNb.cells[2].source.join('');
+    expect(cell3Text.indexOf('HF_HUB_ENABLE_HF_TRANSFER')).toBeLessThan(
+      cell3Text.indexOf('from huggingface_hub import'),
+    );
   });
 });

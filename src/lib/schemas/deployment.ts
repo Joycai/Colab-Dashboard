@@ -1,7 +1,36 @@
 import { z } from 'zod';
 
-export const DEPLOYMENT_TEMPLATE_IDS = ['minimax-h3', 'hf-gguf-llm'] as const;
+export const DEPLOYMENT_TEMPLATE_IDS = [
+  'minimax-h3',
+  'minimax-h3-image',
+  'qwen-image-edit-2511',
+  'hf-gguf-llm',
+] as const;
 export const MINIMAX_H3_WORKFLOWS = ['fl2va', 'ref2va'] as const;
+export const MINIMAX_H3_IMAGE_WORKFLOWS = ['t2i', 'edit'] as const;
+export const MINIMAX_H3_IMAGE_QUANT_PRESETS = [
+  'auto',
+  'bf16',
+  'int8_convrot',
+  'w4a8',
+] as const;
+export const MINIMAX_H3_IMAGE_PROMPT_ENHANCERS = [
+  'none',
+  'qwen3.5-9b',
+  'qwen3.8-27b-pe',
+] as const;
+export const QWEN_EDIT_2511_QUANT_PRESETS = [
+  'auto',
+  'fp8mixed',
+  'int8_convrot',
+  'bf16',
+] as const;
+export const QWEN_EDIT_2511_DEFAULT_TASKS = [
+  'character-swap',
+  'outfit-swap',
+  'consistency',
+  'extract-outfit',
+] as const;
 export const MINIMAX_H3_TURBO_MODES = [
   'turbo-8step',
   'turbo-4step',
@@ -33,6 +62,15 @@ export const LLM_EXPOSURE_MODES = ['ssh-tunnel', 'cloudflared'] as const;
 
 export type DeploymentTemplateId = (typeof DEPLOYMENT_TEMPLATE_IDS)[number];
 export type MiniMaxH3Workflow = (typeof MINIMAX_H3_WORKFLOWS)[number];
+export type MiniMaxH3ImageWorkflow = (typeof MINIMAX_H3_IMAGE_WORKFLOWS)[number];
+export type MiniMaxH3ImageQuantPreset =
+  (typeof MINIMAX_H3_IMAGE_QUANT_PRESETS)[number];
+export type MiniMaxH3ImagePromptEnhancer =
+  (typeof MINIMAX_H3_IMAGE_PROMPT_ENHANCERS)[number];
+export type QwenImageEdit2511QuantPreset =
+  (typeof QWEN_EDIT_2511_QUANT_PRESETS)[number];
+export type QwenImageEdit2511Task =
+  (typeof QWEN_EDIT_2511_DEFAULT_TASKS)[number];
 export type MiniMaxH3TurboMode = (typeof MINIMAX_H3_TURBO_MODES)[number];
 export type DriveCacheMode = (typeof DRIVE_CACHE_MODES)[number];
 export type MiniMaxH3AttentionMode =
@@ -46,6 +84,12 @@ export type LlmExposureMode = (typeof LLM_EXPOSURE_MODES)[number];
 
 export const DEFAULT_DRIVE_MODEL_DIR =
   '/content/drive/MyDrive/colab-models/minimax-h3';
+
+export const DEFAULT_MINIMAX_H3_IMAGE_DRIVE_MODEL_DIR =
+  '/content/drive/MyDrive/colab-models/minimax-h3-image';
+
+export const DEFAULT_QWEN_EDIT_2511_DRIVE_MODEL_DIR =
+  '/content/drive/MyDrive/colab-models/qwen-image-edit-2511';
 
 export const DEFAULT_LLM_DRIVE_MODEL_DIR =
   '/content/drive/MyDrive/colab-models/llm';
@@ -131,10 +175,44 @@ export const miniMaxH3DeploymentConfigSchema = z.object({
   driveModelDir: driveModelDirSchema.default(DEFAULT_DRIVE_MODEL_DIR),
   driveCacheMode: z.enum(DRIVE_CACHE_MODES).default('nvme-sync'),
   turboMode: z.enum(MINIMAX_H3_TURBO_MODES).default('turbo-8step'),
+  enableCharacterSwapLora: z.boolean().default(false),
   attentionMode: z.enum(MINIMAX_H3_ATTENTION_MODES).default('scoped-sage'),
   enableAdaptiveCache: z.boolean().default(true),
   enableClipCache: z.boolean().default(true),
   enableTorchCompile: z.boolean().default(false),
+  enableHfTransfer: z.boolean().default(true),
+  exposureMode: z.enum(MINIMAX_H3_EXPOSURE_MODES).default('ssh-tunnel'),
+});
+
+export const miniMaxH3ImageDeploymentConfigSchema = z.object({
+  templateId: z.literal('minimax-h3-image'),
+  workflow: z.enum(MINIMAX_H3_IMAGE_WORKFLOWS).default('t2i'),
+  quantPreset: z.enum(MINIMAX_H3_IMAGE_QUANT_PRESETS).default('auto'),
+  promptEnhancer: z.enum(MINIMAX_H3_IMAGE_PROMPT_ENHANCERS).default('none'),
+  driveModelDir: driveModelDirSchema.default(
+    DEFAULT_MINIMAX_H3_IMAGE_DRIVE_MODEL_DIR,
+  ),
+  driveCacheMode: z.enum(DRIVE_CACHE_MODES).default('nvme-sync'),
+  attentionMode: z.enum(MINIMAX_H3_ATTENTION_MODES).default('sdpa-flash'),
+  enableClipCache: z.boolean().default(true),
+  enableTorchCompile: z.boolean().default(false),
+  enableHfTransfer: z.boolean().default(true),
+  exposureMode: z.enum(MINIMAX_H3_EXPOSURE_MODES).default('ssh-tunnel'),
+});
+
+export const qwenImageEdit2511DeploymentConfigSchema = z.object({
+  templateId: z.literal('qwen-image-edit-2511'),
+  defaultTask: z.enum(QWEN_EDIT_2511_DEFAULT_TASKS).default('outfit-swap'),
+  quantPreset: z.enum(QWEN_EDIT_2511_QUANT_PRESETS).default('auto'),
+  enableLightningLora: z.boolean().default(true),
+  enableHeadSwapLora: z.boolean().default(true),
+  enableMultiAngleLora: z.boolean().default(true),
+  enableExtractOutfitLora: z.boolean().default(true),
+  driveModelDir: driveModelDirSchema.default(
+    DEFAULT_QWEN_EDIT_2511_DRIVE_MODEL_DIR,
+  ),
+  driveCacheMode: z.enum(DRIVE_CACHE_MODES).default('nvme-sync'),
+  attentionMode: z.enum(MINIMAX_H3_ATTENTION_MODES).default('sdpa-flash'),
   enableHfTransfer: z.boolean().default(true),
   exposureMode: z.enum(MINIMAX_H3_EXPOSURE_MODES).default('ssh-tunnel'),
 });
@@ -162,11 +240,19 @@ export const hfGgufLlmDeploymentConfigSchema = z.object({
 
 export const deploymentConfigSchema = z.discriminatedUnion('templateId', [
   miniMaxH3DeploymentConfigSchema,
+  miniMaxH3ImageDeploymentConfigSchema,
+  qwenImageEdit2511DeploymentConfigSchema,
   hfGgufLlmDeploymentConfigSchema,
 ]);
 
 export type MiniMaxH3DeploymentConfig = z.infer<
   typeof miniMaxH3DeploymentConfigSchema
+>;
+export type MiniMaxH3ImageDeploymentConfig = z.infer<
+  typeof miniMaxH3ImageDeploymentConfigSchema
+>;
+export type QwenImageEdit2511DeploymentConfig = z.infer<
+  typeof qwenImageEdit2511DeploymentConfigSchema
 >;
 export type HfGgufLlmDeploymentConfig = z.infer<
   typeof hfGgufLlmDeploymentConfigSchema
@@ -179,6 +265,7 @@ export const DEFAULT_MINIMAX_H3_DEPLOYMENT: MiniMaxH3DeploymentConfig = {
   driveModelDir: DEFAULT_DRIVE_MODEL_DIR,
   driveCacheMode: 'drive-symlink',
   turboMode: 'turbo-8step',
+  enableCharacterSwapLora: false,
   attentionMode: 'scoped-sage',
   enableAdaptiveCache: true,
   enableClipCache: true,
@@ -186,6 +273,37 @@ export const DEFAULT_MINIMAX_H3_DEPLOYMENT: MiniMaxH3DeploymentConfig = {
   enableHfTransfer: true,
   exposureMode: 'ssh-tunnel',
 };
+
+export const DEFAULT_MINIMAX_H3_IMAGE_DEPLOYMENT: MiniMaxH3ImageDeploymentConfig =
+  {
+    templateId: 'minimax-h3-image',
+    workflow: 't2i',
+    quantPreset: 'auto',
+    promptEnhancer: 'none',
+    driveModelDir: DEFAULT_MINIMAX_H3_IMAGE_DRIVE_MODEL_DIR,
+    driveCacheMode: 'nvme-sync',
+    attentionMode: 'sdpa-flash',
+    enableClipCache: true,
+    enableTorchCompile: false,
+    enableHfTransfer: true,
+    exposureMode: 'ssh-tunnel',
+  };
+
+export const DEFAULT_QWEN_IMAGE_EDIT_2511_DEPLOYMENT: QwenImageEdit2511DeploymentConfig =
+  {
+    templateId: 'qwen-image-edit-2511',
+    defaultTask: 'outfit-swap',
+    quantPreset: 'auto',
+    enableLightningLora: true,
+    enableHeadSwapLora: true,
+    enableMultiAngleLora: true,
+    enableExtractOutfitLora: true,
+    driveModelDir: DEFAULT_QWEN_EDIT_2511_DRIVE_MODEL_DIR,
+    driveCacheMode: 'nvme-sync',
+    attentionMode: 'sdpa-flash',
+    enableHfTransfer: true,
+    exposureMode: 'ssh-tunnel',
+  };
 
 export const DEFAULT_HF_GGUF_LLM_DEPLOYMENT: HfGgufLlmDeploymentConfig = {
   templateId: 'hf-gguf-llm',

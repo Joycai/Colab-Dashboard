@@ -1,20 +1,31 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Clapperboard, ImageIcon, Layers, Sparkles } from 'lucide-react';
+import { Clapperboard, ImageIcon, Layers, Shirt } from 'lucide-react';
 import { apiRequest } from '@/lib/api-client';
 import type {
   PublicStudioJob,
   StudioCatalogResponse,
   StudioModality,
+  StudioModelId,
   StudioRuntimeSnapshot,
 } from '@/lib/schemas/studio';
 import { useConsole } from '@/components/console-provider';
+import {
+  CharacterStudioForm,
+  type CharacterStudioFormDraft,
+  createDefaultCharacterStudioDraft,
+} from '@/components/studio/forms/character-studio-form';
 import {
   createDefaultMiniMaxH3Draft,
   MiniMaxH3Form,
   type MiniMaxH3FormDraft,
 } from '@/components/studio/forms/minimax-h3-form';
+import {
+  createDefaultMiniMaxH3ImageDraft,
+  MiniMaxH3ImageForm,
+  type MiniMaxH3ImageFormDraft,
+} from '@/components/studio/forms/minimax-h3-image-form';
 import { RuntimeBar } from '@/components/studio/runtime-bar';
 import { StudioGallery } from '@/components/studio/studio-gallery';
 
@@ -36,6 +47,21 @@ export function StudioWorkspace() {
   const [draft, setDraft] = useState<MiniMaxH3FormDraft>(() =>
     createDefaultMiniMaxH3Draft(),
   );
+  const [imageDraft, setImageDraft] = useState<MiniMaxH3ImageFormDraft>(() =>
+    createDefaultMiniMaxH3ImageDraft(),
+  );
+  const [characterDraft, setCharacterDraft] =
+    useState<CharacterStudioFormDraft>(() =>
+      createDefaultCharacterStudioDraft(),
+    );
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const mod = new URLSearchParams(window.location.search).get('modality');
+    if (mod === 'image' || mod === 'video' || mod === 'character') {
+      setActiveModality(mod);
+    }
+  }, []);
 
   // Pick first GPU instance (or first active instance) automatically.
   const preferredSession = useMemo(() => {
@@ -125,30 +151,98 @@ export function StudioWorkspace() {
   const handleReuseParams = (job: PublicStudioJob) => {
     const assetById = new Map(job.inputAssets.map((a) => [a.id, a]));
     setActiveModality(job.modality);
-    setDraft({
-      mode: job.params.mode,
-      prompt: job.params.prompt,
-      width: job.params.width,
-      height: job.params.height,
-      length: job.params.length,
-      turboMode: job.params.turboMode,
-      attentionMode: job.params.attentionMode,
-      refImageSize: job.params.refImageSize,
-      seedText:
-        typeof job.params.seed === 'number' ? String(job.params.seed) : '',
-      cfg: job.params.cfg,
-      refAssets: job.params.refAssetIds
-        .map((id) => assetById.get(id))
-        .filter((a): a is NonNullable<typeof a> => Boolean(a)),
-      firstFrameAsset: job.params.firstFrameAssetId
-        ? (assetById.get(job.params.firstFrameAssetId) ?? null)
-        : null,
-      lastFrameAsset: job.params.lastFrameAssetId
-        ? (assetById.get(job.params.lastFrameAssetId) ?? null)
-        : null,
-    });
-    notify({ type: 'success', message: '已将历史任务参数与参考图填入左侧表单。' });
+    if (job.params.modelId === 'qwen-image-edit-2511') {
+      const p = job.params;
+      setCharacterDraft((prev) => ({
+        ...prev,
+        engine: 'qwen-image-edit-2511',
+        task: p.mode,
+        prompt: p.prompt,
+        width: p.width,
+        height: p.height,
+        steps: p.steps,
+        cfg: p.cfg,
+        shift: p.shift,
+        attentionMode: p.attentionMode,
+        seedText: typeof p.seed === 'number' ? String(p.seed) : '',
+        refAssets: p.refAssetIds
+          .map((id) => assetById.get(id))
+          .filter((a): a is NonNullable<typeof a> => Boolean(a)),
+        qwenLoras: p.loras,
+      }));
+    } else if (job.params.modelId === 'minimax-h3-image') {
+      const p = job.params;
+      if (job.modality === 'character') {
+        setCharacterDraft((prev) => ({
+          ...prev,
+          engine: 'minimax-h3-image',
+          task: p.characterTask ?? 'outfit-swap',
+          prompt: p.prompt,
+          width: p.width,
+          height: p.height,
+          steps: p.steps,
+          shift: p.shift,
+          attentionMode: p.attentionMode,
+          seedText: typeof p.seed === 'number' ? String(p.seed) : '',
+          refAssets: p.refAssetIds
+            .map((id) => assetById.get(id))
+            .filter((a): a is NonNullable<typeof a> => Boolean(a)),
+          minimaxLoras: p.loras ?? [],
+        }));
+      } else {
+        setImageDraft({
+          mode: p.mode,
+          prompt: p.prompt,
+          width: p.width,
+          height: p.height,
+          steps: p.steps,
+          shift: p.shift,
+          attentionMode: p.attentionMode,
+          seedText: typeof p.seed === 'number' ? String(p.seed) : '',
+          refAssets: p.refAssetIds
+            .map((id) => assetById.get(id))
+            .filter((a): a is NonNullable<typeof a> => Boolean(a)),
+        });
+      }
+    } else {
+      const p = job.params;
+      setDraft({
+        mode: p.mode,
+        prompt: p.prompt,
+        width: p.width,
+        height: p.height,
+        length: p.length,
+        turboMode: p.turboMode,
+        attentionMode: p.attentionMode,
+        refImageSize: p.refImageSize,
+        seedText: typeof p.seed === 'number' ? String(p.seed) : '',
+        cfg: p.cfg,
+        refAssets: p.refAssetIds
+          .map((id) => assetById.get(id))
+          .filter((a): a is NonNullable<typeof a> => Boolean(a)),
+        refVideoAssets: (p.refVideoAssetIds ?? [])
+          .map((id) => assetById.get(id))
+          .filter((a): a is NonNullable<typeof a> => Boolean(a)),
+        keepRefVideoAudio: Boolean(p.keepRefVideoAudio),
+        enableCharacterSwapLora: Boolean(p.enableCharacterSwapLora),
+        characterSwapLoraStrength: p.characterSwapLoraStrength ?? 1.0,
+        firstFrameAsset: p.firstFrameAssetId
+          ? (assetById.get(p.firstFrameAssetId) ?? null)
+          : null,
+        lastFrameAsset: p.lastFrameAssetId
+          ? (assetById.get(p.lastFrameAssetId) ?? null)
+          : null,
+      });
+    }
+    notify({ type: 'success', message: '已将历史任务参数与参考素材填入左侧表单。' });
   };
+
+  const activeModelId: StudioModelId =
+    activeModality === 'video'
+      ? 'minimax-h3'
+      : activeModality === 'image'
+        ? 'minimax-h3-image'
+        : characterDraft.engine;
 
   const workspaces = catalog?.workspaces ?? [
     {
@@ -161,9 +255,16 @@ export function StudioWorkspace() {
     {
       modality: 'image' as const,
       label: '图片工作台',
-      status: 'planned' as const,
-      description: '已预留多模态插件扩展槽位',
-      defaultModelId: null,
+      status: 'ready' as const,
+      description: 'MiniMax-H3-Image 4K 生图与多图编辑',
+      defaultModelId: 'minimax-h3-image' as const,
+    },
+    {
+      modality: 'character' as const,
+      label: '换人 / 换装 / 一致性',
+      status: 'ready' as const,
+      description: 'Qwen-Image-Edit-2511 + MiniMax-H3-Image 双引擎专项工作台',
+      defaultModelId: 'qwen-image-edit-2511' as const,
     },
   ];
 
@@ -174,7 +275,12 @@ export function StudioWorkspace() {
         <div className="flex flex-wrap items-center gap-2">
           {workspaces.map((ws) => {
             const active = activeModality === ws.modality;
-            const Icon = ws.modality === 'video' ? Clapperboard : ImageIcon;
+            const Icon =
+              ws.modality === 'video'
+                ? Clapperboard
+                : ws.modality === 'image'
+                  ? ImageIcon
+                  : Shirt;
             return (
               <button
                 key={ws.modality}
@@ -199,7 +305,13 @@ export function StudioWorkspace() {
                         : 'bg-slate-200 text-slate-600'
                   }`}
                 >
-                  {ws.status === 'ready' ? 'MiniMax-H3' : '扩展位'}
+                  {ws.status === 'ready'
+                    ? ws.defaultModelId === 'qwen-image-edit-2511'
+                      ? 'Qwen-2511 / H3'
+                      : ws.defaultModelId === 'minimax-h3-image'
+                        ? 'MiniMax-H3-Image'
+                        : 'MiniMax-H3'
+                    : '扩展位'}
                 </span>
               </button>
             );
@@ -214,6 +326,7 @@ export function StudioWorkspace() {
 
       {/* Shared Colab Runtime & Tunnel Bar */}
       <RuntimeBar
+        activeModelId={activeModelId}
         instances={instances}
         selectedSession={preferredSession}
         onSelectSession={(name) => setSelectedSession(name)}
@@ -222,33 +335,28 @@ export function StudioWorkspace() {
         presets={presets}
       />
 
-      {activeModality === 'image' ? (
-        <section className="rounded-2xl border border-dashed border-slate-300 bg-white p-8 text-center shadow-2xs">
-          <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-2xl bg-slate-100 text-slate-600">
-            <Sparkles className="h-5 w-5" />
-          </div>
-          <h2 className="mt-3 text-sm font-semibold text-slate-900">
-            图片工作台已预留多模态插件扩展槽位
-          </h2>
-          <p className="mx-auto mt-1.5 max-w-xl text-xs leading-relaxed text-slate-500">
-            当前创作工坊已抽象通用 ComfyUI 隧道管理器（127.0.0.1）、异步任务队列、本地 Range 媒体接口与画廊筛选；
-            后续只需在模型注册表新增图片模型插件（如 FLUX / Qwen-Image / SDXL）及对应表单，即可无缝上线生图工作台。
-          </p>
-          <button
-            type="button"
-            onClick={() => setActiveModality('video')}
-            className="mt-4 inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-4 py-2 text-xs font-medium text-white hover:bg-slate-800"
-          >
-            <Clapperboard className="h-3.5 w-3.5" />
-            <span>返回 MiniMax-H3 视频工作台</span>
-          </button>
-        </section>
-      ) : (
-        <div className="grid gap-5 lg:grid-cols-12 lg:items-start">
-          <div className="lg:col-span-5">
-            <MiniMaxH3Form
-              draft={draft}
-              onChange={setDraft}
+      <div className="grid gap-5 lg:grid-cols-12 lg:items-start">
+        <div className="lg:col-span-5">
+          {activeModality === 'character' ? (
+            <CharacterStudioForm
+              draft={characterDraft}
+              onChange={setCharacterDraft}
+              sessionName={preferredSession}
+              gpuModel={selectedInstance?.acceleratorModel ?? null}
+              comfyReady={Boolean(runtime?.comfyReady)}
+              isMock={cliStatus?.mode === 'mock'}
+              availableLoras={runtime?.availableModels?.loras ?? []}
+              onJobCreated={(created) => {
+                setJobs((prev) => [
+                  created,
+                  ...prev.filter((item) => item.id !== created.id),
+                ]);
+              }}
+            />
+          ) : activeModality === 'image' ? (
+            <MiniMaxH3ImageForm
+              draft={imageDraft}
+              onChange={setImageDraft}
               sessionName={preferredSession}
               gpuModel={selectedInstance?.acceleratorModel ?? null}
               comfyReady={Boolean(runtime?.comfyReady)}
@@ -260,17 +368,33 @@ export function StudioWorkspace() {
                 ]);
               }}
             />
-          </div>
-
-          <div className="lg:col-span-7">
-            <StudioGallery
-              jobs={jobs}
-              onRefreshJobs={refreshJobs}
-              onReuseParams={handleReuseParams}
+          ) : (
+            <MiniMaxH3Form
+              draft={draft}
+              onChange={setDraft}
+              sessionName={preferredSession}
+              gpuModel={selectedInstance?.acceleratorModel ?? null}
+              comfyReady={Boolean(runtime?.comfyReady)}
+              isMock={cliStatus?.mode === 'mock'}
+              availableLoras={runtime?.availableModels?.loras ?? []}
+              onJobCreated={(created) => {
+                setJobs((prev) => [
+                  created,
+                  ...prev.filter((item) => item.id !== created.id),
+                ]);
+              }}
             />
-          </div>
+          )}
         </div>
-      )}
+
+        <div className="lg:col-span-7">
+          <StudioGallery
+            jobs={jobs}
+            onRefreshJobs={refreshJobs}
+            onReuseParams={handleReuseParams}
+          />
+        </div>
+      </div>
     </div>
   );
 }

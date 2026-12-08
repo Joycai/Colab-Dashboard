@@ -90,6 +90,7 @@ export function resolveMiniMaxH3WeightSelection(
     driveModelDir: '/content/drive/MyDrive/colab-models/minimax-h3',
     driveCacheMode: 'nvme-sync',
     turboMode,
+    enableCharacterSwapLora: false,
     attentionMode: 'sdpa-flash',
     enableAdaptiveCache: false,
     enableClipCache: false,
@@ -128,8 +129,16 @@ export interface BuildMiniMaxH3WorkflowOptions {
   params: MiniMaxH3GenerateParams;
   weights: MiniMaxH3WeightSelection;
   uploadedRefFilenames?: string[];
+  uploadedRefVideoFilenames?: string[];
   uploadedFirstFrameFilename?: string;
   uploadedLastFrameFilename?: string;
+  refImageInputPrefix?: string;
+  refImageInputStartIndex?: number;
+  refVideoInputPrefix?: string;
+  refVideoInputStartIndex?: number;
+  refVideoAudioInputPrefix?: string;
+  refVideoAudioInputStartIndex?: number;
+  characterSwapLoraName?: string | null;
   filenamePrefix: string;
   useScopedSagePatch: boolean;
 }
@@ -171,6 +180,22 @@ export function buildMiniMaxH3ComfyWorkflow(
       },
     };
     sigmaInputNode = '2';
+  }
+
+  if (
+    params.mode === 'ref2va' &&
+    params.enableCharacterSwapLora &&
+    opts.characterSwapLoraName
+  ) {
+    nodes['2b'] = {
+      class_type: 'LoraLoaderModelOnly',
+      inputs: {
+        model: [sigmaInputNode, 0],
+        lora_name: opts.characterSwapLoraName,
+        strength_model: params.characterSwapLoraStrength,
+      },
+    };
+    sigmaInputNode = '2b';
   }
 
   nodes['3'] = {
@@ -217,10 +242,19 @@ export function buildMiniMaxH3ComfyWorkflow(
   };
 
   if (params.mode === 'ref2va') {
-    const refNames = opts.uploadedRefFilenames ?? [];
-    if (refNames.length === 0) {
-      throw new Error('Ref2VA 模式必须提供至少 1 张已上传参考图文件名');
+    const refNames = (opts.uploadedRefFilenames ?? []).filter(Boolean);
+    const refVideoNames = (opts.uploadedRefVideoFilenames ?? []).filter(Boolean);
+    if (refNames.length === 0 && refVideoNames.length === 0) {
+      throw new Error('Ref2VA 模式必须提供至少 1 张参考图或 1 段参考视频');
     }
+
+    const refImagePrefix = opts.refImageInputPrefix ?? 'ref_images.ref_image_';
+    const refImageStart = opts.refImageInputStartIndex ?? 0;
+    const refVideoPrefix = opts.refVideoInputPrefix ?? 'ref_videos.ref_video_';
+    const refVideoStart = opts.refVideoInputStartIndex ?? 0;
+    const refVideoAudioPrefix =
+      opts.refVideoAudioInputPrefix ?? 'ref_video_audios.ref_video_audio_';
+    const refVideoAudioStart = opts.refVideoAudioInputStartIndex ?? 0;
 
     const refInputs: Record<string, unknown> = {
       clip: ['5', 0],
@@ -241,7 +275,31 @@ export function buildMiniMaxH3ComfyWorkflow(
           image: filename,
         },
       };
-      refInputs[`ref_images.ref_image_${idx}`] = [loadNodeId, 0];
+      refInputs[`${refImagePrefix}${refImageStart + idx}`] = [loadNodeId, 0];
+    });
+
+    refVideoNames.slice(0, 3).forEach((videoFilename, idx) => {
+      const loadVideoId = String(90 + idx);
+      const compNodeId = String(95 + idx);
+      nodes[loadVideoId] = {
+        class_type: 'LoadVideo',
+        inputs: {
+          file: videoFilename,
+        },
+      };
+      nodes[compNodeId] = {
+        class_type: 'GetVideoComponents',
+        inputs: {
+          video: [loadVideoId, 0],
+        },
+      };
+      refInputs[`${refVideoPrefix}${refVideoStart + idx}`] = [compNodeId, 0];
+      if (params.keepRefVideoAudio) {
+        refInputs[`${refVideoAudioPrefix}${refVideoAudioStart + idx}`] = [
+          compNodeId,
+          1,
+        ];
+      }
     });
 
     nodes['10'] = {

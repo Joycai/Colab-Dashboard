@@ -5,14 +5,17 @@ import { useEffect, useRef, useState } from 'react';
 import {
   Bot,
   Copy,
+  ImageIcon,
   Layers,
   Pencil,
   Play,
   Plus,
   RefreshCw,
+  Shirt,
   SlidersHorizontal,
   Star,
   Trash2,
+  Video,
 } from 'lucide-react';
 import { useConsole } from '@/components/console-provider';
 import { formatHardwareLabel } from '@/components/instances/launch-instance-modal';
@@ -240,6 +243,37 @@ export function PresetsView() {
                       <span className="rounded-md border border-slate-200 bg-slate-100 px-2 py-0.5 text-[11px] text-slate-700">
                         {formatTurboBadge(preset.deployment)}
                       </span>
+                      {preset.deployment.enableCharacterSwapLora && (
+                        <span className="rounded-md border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[11px] font-medium text-indigo-700">
+                          Swap-LoRA
+                        </span>
+                      )}
+                    </>
+                  )}
+                  {preset.deployment?.templateId === 'minimax-h3-image' && (
+                    <>
+                      <span className="rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700">
+                        4K 生图模板
+                      </span>
+                      <span className="rounded-md border border-sky-200 bg-sky-50 px-2 py-0.5 text-[11px] font-medium text-sky-700">
+                        6-Step CFG-1
+                      </span>
+                      <span className="rounded-md border border-slate-200 bg-slate-100 px-2 py-0.5 font-mono text-[11px] text-slate-700">
+                        {preset.deployment.quantPreset} · Drive 复用
+                      </span>
+                    </>
+                  )}
+                  {preset.deployment?.templateId === 'qwen-image-edit-2511' && (
+                    <>
+                      <span className="rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700">
+                        换人/换装/一致性
+                      </span>
+                      <span className="rounded-md border border-sky-200 bg-sky-50 px-2 py-0.5 text-[11px] font-medium text-sky-700">
+                        4-Step Lightning
+                      </span>
+                      <span className="rounded-md border border-slate-200 bg-slate-100 px-2 py-0.5 text-[11px] text-slate-700">
+                        L4 友好 · 社区 LoRA
+                      </span>
                     </>
                   )}
                   {preset.deployment?.templateId === 'hf-gguf-llm' && (
@@ -290,13 +324,7 @@ export function PresetsView() {
                   </button>
 
                   {preset.deployment && (
-                    <div
-                      className={
-                        preset.deployment.templateId === 'hf-gguf-llm'
-                          ? 'grid grid-cols-2 gap-1.5'
-                          : ''
-                      }
-                    >
+                    <div className="grid grid-cols-2 gap-1.5">
                       <button
                         type="button"
                         onClick={() => openDeploymentGuide({ preset })}
@@ -305,6 +333,15 @@ export function PresetsView() {
                         <SlidersHorizontal className="h-3.5 w-3.5" />
                         <span>配置与部署方案</span>
                       </button>
+                      {preset.deployment.templateId === 'minimax-h3' && (
+                        <Link
+                          href="/studio?modality=video"
+                          className="inline-flex w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-sky-300 bg-sky-50 px-3 py-1.5 text-xs font-medium text-sky-800 hover:bg-sky-100"
+                        >
+                          <Video className="h-3.5 w-3.5" />
+                          <span>视频工作台</span>
+                        </Link>
+                      )}
                       {preset.deployment.templateId === 'hf-gguf-llm' && (
                         <Link
                           href={`/llm?presetId=${encodeURIComponent(preset.id)}`}
@@ -312,6 +349,25 @@ export function PresetsView() {
                         >
                           <Bot className="h-3.5 w-3.5" />
                           <span>LLM API 控制台</span>
+                        </Link>
+                      )}
+                      {preset.deployment.templateId === 'minimax-h3-image' && (
+                        <Link
+                          href="/studio?modality=image"
+                          className="inline-flex w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-sky-300 bg-sky-50 px-3 py-1.5 text-xs font-medium text-sky-800 hover:bg-sky-100"
+                        >
+                          <ImageIcon className="h-3.5 w-3.5" />
+                          <span>生图工作台</span>
+                        </Link>
+                      )}
+                      {preset.deployment.templateId ===
+                        'qwen-image-edit-2511' && (
+                        <Link
+                          href="/studio?modality=character"
+                          className="inline-flex w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-sky-300 bg-sky-50 px-3 py-1.5 text-xs font-medium text-sky-800 hover:bg-sky-100"
+                        >
+                          <Shirt className="h-3.5 w-3.5" />
+                          <span>换人换装工作台</span>
                         </Link>
                       )}
                     </div>

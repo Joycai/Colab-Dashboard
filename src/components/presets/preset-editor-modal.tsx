@@ -12,11 +12,15 @@ import {
 import {
   DEFAULT_HF_GGUF_LLM_DEPLOYMENT,
   DEFAULT_MINIMAX_H3_DEPLOYMENT,
+  DEFAULT_MINIMAX_H3_IMAGE_DEPLOYMENT,
+  DEFAULT_QWEN_IMAGE_EDIT_2511_DEPLOYMENT,
   type DeploymentConfig,
   type DeploymentTemplateId,
   HF_GGUF_QUANT_PREFERENCES,
   type HfGgufLlmDeploymentConfig,
   type MiniMaxH3DeploymentConfig,
+  type MiniMaxH3ImageDeploymentConfig,
+  type QwenImageEdit2511DeploymentConfig,
   driveModelDirSchema,
   hfGgufLlmDeploymentConfigSchema,
 } from '@/lib/schemas/deployment';
@@ -57,6 +61,12 @@ export function PresetEditorModal({
   const [miniMaxConfig, setMiniMaxConfig] = useState<MiniMaxH3DeploymentConfig>(
     DEFAULT_MINIMAX_H3_DEPLOYMENT,
   );
+  const [miniMaxImageConfig, setMiniMaxImageConfig] =
+    useState<MiniMaxH3ImageDeploymentConfig>(DEFAULT_MINIMAX_H3_IMAGE_DEPLOYMENT);
+  const [qwenEditConfig, setQwenEditConfig] =
+    useState<QwenImageEdit2511DeploymentConfig>(
+      DEFAULT_QWEN_IMAGE_EDIT_2511_DEPLOYMENT,
+    );
   const [llmConfig, setLlmConfig] = useState<HfGgufLlmDeploymentConfig>(
     DEFAULT_HF_GGUF_LLM_DEPLOYMENT,
   );
@@ -90,14 +100,32 @@ export function PresetEditorModal({
         if (src.deployment?.templateId === 'minimax-h3') {
           setDeploymentKind('minimax-h3');
           setMiniMaxConfig(src.deployment);
+          setMiniMaxImageConfig(DEFAULT_MINIMAX_H3_IMAGE_DEPLOYMENT);
+          setQwenEditConfig(DEFAULT_QWEN_IMAGE_EDIT_2511_DEPLOYMENT);
+          setLlmConfig(DEFAULT_HF_GGUF_LLM_DEPLOYMENT);
+        } else if (src.deployment?.templateId === 'minimax-h3-image') {
+          setDeploymentKind('minimax-h3-image');
+          setMiniMaxImageConfig(src.deployment);
+          setMiniMaxConfig(DEFAULT_MINIMAX_H3_DEPLOYMENT);
+          setQwenEditConfig(DEFAULT_QWEN_IMAGE_EDIT_2511_DEPLOYMENT);
+          setLlmConfig(DEFAULT_HF_GGUF_LLM_DEPLOYMENT);
+        } else if (src.deployment?.templateId === 'qwen-image-edit-2511') {
+          setDeploymentKind('qwen-image-edit-2511');
+          setQwenEditConfig(src.deployment);
+          setMiniMaxConfig(DEFAULT_MINIMAX_H3_DEPLOYMENT);
+          setMiniMaxImageConfig(DEFAULT_MINIMAX_H3_IMAGE_DEPLOYMENT);
           setLlmConfig(DEFAULT_HF_GGUF_LLM_DEPLOYMENT);
         } else if (src.deployment?.templateId === 'hf-gguf-llm') {
           setDeploymentKind('hf-gguf-llm');
           setLlmConfig(src.deployment);
           setMiniMaxConfig(DEFAULT_MINIMAX_H3_DEPLOYMENT);
+          setMiniMaxImageConfig(DEFAULT_MINIMAX_H3_IMAGE_DEPLOYMENT);
+          setQwenEditConfig(DEFAULT_QWEN_IMAGE_EDIT_2511_DEPLOYMENT);
         } else {
           setDeploymentKind('none');
           setMiniMaxConfig(DEFAULT_MINIMAX_H3_DEPLOYMENT);
+          setMiniMaxImageConfig(DEFAULT_MINIMAX_H3_IMAGE_DEPLOYMENT);
+          setQwenEditConfig(DEFAULT_QWEN_IMAGE_EDIT_2511_DEPLOYMENT);
           setLlmConfig(DEFAULT_HF_GGUF_LLM_DEPLOYMENT);
         }
       } else {
@@ -110,6 +138,8 @@ export function PresetEditorModal({
         setPinned(false);
         setDeploymentKind('none');
         setMiniMaxConfig(DEFAULT_MINIMAX_H3_DEPLOYMENT);
+        setMiniMaxImageConfig(DEFAULT_MINIMAX_H3_IMAGE_DEPLOYMENT);
+        setQwenEditConfig(DEFAULT_QWEN_IMAGE_EDIT_2511_DEPLOYMENT);
         setLlmConfig(DEFAULT_HF_GGUF_LLM_DEPLOYMENT);
       }
       dialog.showModal();
@@ -165,6 +195,40 @@ export function PresetEditorModal({
       }
       nextDeployment = {
         ...miniMaxConfig,
+        driveModelDir: validDir.data,
+      };
+    } else if (
+      acceleratorType === 'gpu' &&
+      deploymentKind === 'minimax-h3-image'
+    ) {
+      const validDir = driveModelDirSchema.safeParse(
+        miniMaxImageConfig.driveModelDir,
+      );
+      if (!validDir.success) {
+        setErrorMsg(
+          validDir.error.issues[0]?.message ?? 'Google Drive 目录格式无效',
+        );
+        return;
+      }
+      nextDeployment = {
+        ...miniMaxImageConfig,
+        driveModelDir: validDir.data,
+      };
+    } else if (
+      acceleratorType === 'gpu' &&
+      deploymentKind === 'qwen-image-edit-2511'
+    ) {
+      const validDir = driveModelDirSchema.safeParse(
+        qwenEditConfig.driveModelDir,
+      );
+      if (!validDir.success) {
+        setErrorMsg(
+          validDir.error.issues[0]?.message ?? 'Google Drive 目录格式无效',
+        );
+        return;
+      }
+      nextDeployment = {
+        ...qwenEditConfig,
         driveModelDir: validDir.data,
       };
     } else if (acceleratorType === 'gpu' && deploymentKind === 'hf-gguf-llm') {
@@ -409,12 +473,14 @@ export function PresetEditorModal({
               <span className="block font-medium text-slate-800">
                 绑定自动化部署模板（仅 GPU）
               </span>
-              <div className="grid grid-cols-3 gap-1.5 font-medium">
+              <div className="grid grid-cols-2 gap-1.5 font-medium sm:grid-cols-5">
                 {(
                   [
                     { id: 'none', label: '不绑定' },
-                    { id: 'minimax-h3', label: 'MiniMax-H3 视频' },
-                    { id: 'hf-gguf-llm', label: 'HF GGUF LLM' },
+                    { id: 'minimax-h3', label: 'H3 视频' },
+                    { id: 'minimax-h3-image', label: 'H3-Image 生图' },
+                    { id: 'qwen-image-edit-2511', label: 'Qwen-2511 换装' },
+                    { id: 'hf-gguf-llm', label: 'GGUF LLM' },
                   ] as const
                 ).map((opt) => (
                   <button
@@ -532,6 +598,207 @@ export function PresetEditorModal({
                     >
                       <option value="drive-symlink">Drive 直连</option>
                       <option value="nvme-sync">NVMe 暂存</option>
+                    </select>
+                  </div>
+                </div>
+
+                <label className="flex items-center gap-2 text-[11px] font-medium text-slate-700">
+                  <input
+                    type="checkbox"
+                    checked={miniMaxConfig.enableCharacterSwapLora}
+                    disabled={submitting}
+                    onChange={(e) =>
+                      setMiniMaxConfig((prev) => ({
+                        ...prev,
+                        enableCharacterSwapLora: e.target.checked,
+                      }))
+                    }
+                    className="h-3.5 w-3.5 rounded border-slate-300"
+                  />
+                  <span>启用 Ref2VA 视频换人 LoRA (h3_character_swap_v1.5)</span>
+                </label>
+              </div>
+            )}
+
+            {deploymentKind === 'minimax-h3-image' && (
+              <div className="space-y-2.5 border-t border-slate-200/80 pt-2.5">
+                <div className="space-y-1">
+                  <label
+                    htmlFor="preset-img-drive-dir"
+                    className="block font-medium text-slate-700"
+                  >
+                    Drive 权重缓存目录
+                  </label>
+                  <input
+                    id="preset-img-drive-dir"
+                    type="text"
+                    value={miniMaxImageConfig.driveModelDir}
+                    disabled={submitting}
+                    onChange={(e) =>
+                      setMiniMaxImageConfig((prev) => ({
+                        ...prev,
+                        driveModelDir: e.target.value,
+                      }))
+                    }
+                    className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-[11px] text-slate-900 focus:border-slate-500 focus:outline-none"
+                  />
+                </div>
+
+                <div className="grid grid-cols-3 gap-2">
+                  <div className="space-y-1">
+                    <label
+                      htmlFor="preset-img-workflow"
+                      className="block text-[11px] font-medium text-slate-700"
+                    >
+                      默认工作流
+                    </label>
+                    <select
+                      id="preset-img-workflow"
+                      value={miniMaxImageConfig.workflow}
+                      disabled={submitting}
+                      onChange={(e) =>
+                        setMiniMaxImageConfig((prev) => ({
+                          ...prev,
+                          workflow: e.target
+                            .value as MiniMaxH3ImageDeploymentConfig['workflow'],
+                        }))
+                      }
+                      className="w-full rounded-lg border border-slate-300 bg-white px-2 py-1 text-[11px] text-slate-900"
+                    >
+                      <option value="t2i">T2I 文生图</option>
+                      <option value="edit">Edit 多图编辑</option>
+                    </select>
+                  </div>
+
+                  <div className="space-y-1">
+                    <label
+                      htmlFor="preset-img-quant"
+                      className="block text-[11px] font-medium text-slate-700"
+                    >
+                      DiT 量化精度
+                    </label>
+                    <select
+                      id="preset-img-quant"
+                      value={miniMaxImageConfig.quantPreset}
+                      disabled={submitting}
+                      onChange={(e) =>
+                        setMiniMaxImageConfig((prev) => ({
+                          ...prev,
+                          quantPreset: e.target
+                            .value as MiniMaxH3ImageDeploymentConfig['quantPreset'],
+                        }))
+                      }
+                      className="w-full rounded-lg border border-slate-300 bg-white px-2 py-1 text-[11px] text-slate-900"
+                    >
+                      <option value="auto">auto</option>
+                      <option value="int8_convrot">INT8 ConvRot</option>
+                      <option value="w4a8">W4A8</option>
+                      <option value="bf16">BF16</option>
+                    </select>
+                  </div>
+
+                  <div className="space-y-1">
+                    <label
+                      htmlFor="preset-img-cache"
+                      className="block text-[11px] font-medium text-slate-700"
+                    >
+                      Drive 读取策略
+                    </label>
+                    <select
+                      id="preset-img-cache"
+                      value={miniMaxImageConfig.driveCacheMode}
+                      disabled={submitting}
+                      onChange={(e) =>
+                        setMiniMaxImageConfig((prev) => ({
+                          ...prev,
+                          driveCacheMode: e.target
+                            .value as MiniMaxH3ImageDeploymentConfig['driveCacheMode'],
+                        }))
+                      }
+                      className="w-full rounded-lg border border-slate-300 bg-white px-2 py-1 text-[11px] text-slate-900"
+                    >
+                      <option value="nvme-sync">NVMe 暂存</option>
+                      <option value="drive-symlink">Drive 直连</option>
+                    </select>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {deploymentKind === 'qwen-image-edit-2511' && (
+              <div className="space-y-2.5 border-t border-slate-200/80 pt-2.5">
+                <div className="space-y-1">
+                  <label
+                    htmlFor="preset-qwen-drive-dir"
+                    className="block font-medium text-slate-700"
+                  >
+                    Drive 权重缓存目录
+                  </label>
+                  <input
+                    id="preset-qwen-drive-dir"
+                    type="text"
+                    value={qwenEditConfig.driveModelDir}
+                    disabled={submitting}
+                    onChange={(e) =>
+                      setQwenEditConfig((prev) => ({
+                        ...prev,
+                        driveModelDir: e.target.value,
+                      }))
+                    }
+                    className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-[11px] text-slate-900 focus:border-slate-500 focus:outline-none"
+                  />
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <div className="space-y-1">
+                    <label
+                      htmlFor="preset-qwen-quant"
+                      className="block text-[11px] font-medium text-slate-700"
+                    >
+                      DiT 量化精度
+                    </label>
+                    <select
+                      id="preset-qwen-quant"
+                      value={qwenEditConfig.quantPreset}
+                      disabled={submitting}
+                      onChange={(e) =>
+                        setQwenEditConfig((prev) => ({
+                          ...prev,
+                          quantPreset: e.target
+                            .value as QwenImageEdit2511DeploymentConfig['quantPreset'],
+                        }))
+                      }
+                      className="w-full rounded-lg border border-slate-300 bg-white px-2 py-1 text-[11px] text-slate-900"
+                    >
+                      <option value="auto">auto (FP8Mixed)</option>
+                      <option value="fp8mixed">FP8Mixed</option>
+                      <option value="int8_convrot">INT8 ConvRot</option>
+                      <option value="bf16">BF16</option>
+                    </select>
+                  </div>
+
+                  <div className="space-y-1">
+                    <label
+                      htmlFor="preset-qwen-cache"
+                      className="block text-[11px] font-medium text-slate-700"
+                    >
+                      Drive 读取策略
+                    </label>
+                    <select
+                      id="preset-qwen-cache"
+                      value={qwenEditConfig.driveCacheMode}
+                      disabled={submitting}
+                      onChange={(e) =>
+                        setQwenEditConfig((prev) => ({
+                          ...prev,
+                          driveCacheMode: e.target
+                            .value as QwenImageEdit2511DeploymentConfig['driveCacheMode'],
+                        }))
+                      }
+                      className="w-full rounded-lg border border-slate-300 bg-white px-2 py-1 text-[11px] text-slate-900"
+                    >
+                      <option value="nvme-sync">NVMe 暂存</option>
+                      <option value="drive-symlink">Drive 直连</option>
                     </select>
                   </div>
                 </div>

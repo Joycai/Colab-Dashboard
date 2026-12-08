@@ -9,15 +9,17 @@ import { getStudioCatalog } from '@/lib/studio/registry';
 import { miniMaxH3GenerateParamsSchema } from '@/lib/schemas/studio';
 
 describe('Studio registry & MiniMax-H3 workflow builder', () => {
-  it('exposes video workspace as ready and reserves image workspace as planned', () => {
+  it('exposes both video and image workspaces as ready in Studio catalog', () => {
     const catalog = getStudioCatalog();
     const videoWs = catalog.workspaces.find((w) => w.modality === 'video');
     const imageWs = catalog.workspaces.find((w) => w.modality === 'image');
 
     expect(videoWs?.status).toBe('ready');
     expect(videoWs?.defaultModelId).toBe('minimax-h3');
-    expect(imageWs?.status).toBe('planned');
+    expect(imageWs?.status).toBe('ready');
+    expect(imageWs?.defaultModelId).toBe('minimax-h3-image');
     expect(catalog.models.map((m) => m.id)).toContain('minimax-h3');
+    expect(catalog.models.map((m) => m.id)).toContain('minimax-h3-image');
   });
 
   it('snaps dimensions to multiples of 32 and length to 17k+5 frame grid', () => {
@@ -27,14 +29,24 @@ describe('Studio registry & MiniMax-H3 workflow builder', () => {
     expect(snapToMiniMaxFrameGrid(175)).toBe(175);
   });
 
-  it('validates mode-specific required input images', () => {
+  it('validates mode-specific required input images or reference videos', () => {
     const refMissing = miniMaxH3GenerateParamsSchema.safeParse({
       modelId: 'minimax-h3',
       mode: 'ref2va',
       prompt: 'walk in ancient town',
       refAssetIds: [],
+      refVideoAssetIds: [],
     });
     expect(refMissing.success).toBe(false);
+
+    const refVideoOnlyOk = miniMaxH3GenerateParamsSchema.safeParse({
+      modelId: 'minimax-h3',
+      mode: 'ref2va',
+      prompt: 'Reuse motion of <Video 1>',
+      refAssetIds: [],
+      refVideoAssetIds: ['33333333-3333-4333-8333-333333333333'],
+    });
+    expect(refVideoOnlyOk.success).toBe(true);
 
     const flMissing = miniMaxH3GenerateParamsSchema.safeParse({
       modelId: 'minimax-h3',
@@ -121,5 +133,73 @@ describe('Studio registry & MiniMax-H3 workflow builder', () => {
     expect(workflow['11'].class_type).toBe('CFGGuider');
     expect(workflow['11'].inputs.cfg).toBe(5.0);
     expect(workflow['14'].inputs.steps).toBe(30);
+  });
+
+  it('wires LoadVideo -> GetVideoComponents -> MiniMaxH3ReferenceToVideo and chains h3_character_swap_v1.5 LoRA', () => {
+    const weights = resolveMiniMaxH3WeightSelection('A100', 'ref2va', 'turbo-4step');
+    const params = miniMaxH3GenerateParamsSchema.parse({
+      modelId: 'minimax-h3',
+      mode: 'ref2va',
+      prompt:
+        'Replace the character in <Video 1> with <Picture 1> in ancient street',
+      refAssetIds: ['11111111-1111-4111-8111-111111111111'],
+      refVideoAssetIds: ['33333333-3333-4333-8333-333333333333'],
+      keepRefVideoAudio: true,
+      enableCharacterSwapLora: true,
+      characterSwapLoraStrength: 0.9,
+      seed: 123,
+    });
+
+    const workflowWithAudio = buildMiniMaxH3ComfyWorkflow({
+      params,
+      weights,
+      uploadedRefFilenames: ['hero.png'],
+      uploadedRefVideoFilenames: ['motion_source.mp4'],
+      characterSwapLoraName: 'h3_character_swap_v1.5.safetensors',
+      filenamePrefix: 'video/swap_test',
+      useScopedSagePatch: false,
+    });
+
+    expect(workflowWithAudio['2'].class_type).toBe('LoraLoaderModelOnly');
+    expect(workflowWithAudio['2b'].class_type).toBe('LoraLoaderModelOnly');
+    expect(workflowWithAudio['2b'].inputs).toEqual({
+      model: ['2', 0],
+      lora_name: 'h3_character_swap_v1.5.safetensors',
+      strength_model: 0.9,
+    });
+    expect(workflowWithAudio['3'].inputs.model).toEqual(['2b', 0]);
+
+    expect(workflowWithAudio['90']).toEqual({
+      class_type: 'LoadVideo',
+      inputs: { file: 'motion_source.mp4' },
+    });
+    expect(workflowWithAudio['95']).toEqual({
+      class_type: 'GetVideoComponents',
+      inputs: { video: ['90', 0] },
+    });
+    expect(workflowWithAudio['10'].inputs['ref_images.ref_image_0']).toEqual([
+      '80',
+      0,
+    ]);
+    expect(workflowWithAudio['10'].inputs['ref_videos.ref_video_0']).toEqual([
+      '95',
+      0,
+    ]);
+    expect(
+      workflowWithAudio['10'].inputs['ref_video_audios.ref_video_audio_0'],
+    ).toEqual(['95', 1]);
+
+    const workflowNoAudio = buildMiniMaxH3ComfyWorkflow({
+      params: { ...params, keepRefVideoAudio: false },
+      weights,
+      uploadedRefFilenames: ['hero.png'],
+      uploadedRefVideoFilenames: ['motion_source.mp4'],
+      characterSwapLoraName: 'h3_character_swap_v1.5.safetensors',
+      filenamePrefix: 'video/swap_test_muted',
+      useScopedSagePatch: false,
+    });
+    expect(
+      workflowNoAudio['10'].inputs['ref_video_audios.ref_video_audio_0'],
+    ).toBeUndefined();
   });
 });

@@ -29,6 +29,8 @@ import {
 } from '@/lib/deployments/minimax-h3';
 import type { GpuModel } from '@/lib/schemas/common';
 import { LlmDeploymentGuideContent } from '@/components/presets/llm-deployment-guide-content';
+import { MiniMaxH3ImageDeploymentGuideContent } from '@/components/presets/minimax-h3-image-deployment-guide-content';
+import { QwenImageEditDeploymentGuideContent } from '@/components/presets/qwen-image-edit-deployment-guide-content';
 import {
   DEFAULT_MINIMAX_H3_DEPLOYMENT,
   type MiniMaxH3DeploymentConfig,
@@ -226,6 +228,11 @@ export function DeploymentGuideModal() {
 
   const isLlmGuide =
     deploymentGuideTarget?.preset.deployment?.templateId === 'hf-gguf-llm';
+  const isMiniMaxImageGuide =
+    deploymentGuideTarget?.preset.deployment?.templateId === 'minimax-h3-image';
+  const isQwenEditGuide =
+    deploymentGuideTarget?.preset.deployment?.templateId ===
+    'qwen-image-edit-2511';
 
   return (
     <dialog
@@ -239,6 +246,16 @@ export function DeploymentGuideModal() {
     >
       {isLlmGuide && deploymentGuideTarget ? (
         <LlmDeploymentGuideContent
+          key={`${deploymentGuideTarget.preset.id}:${deploymentGuideTarget.sessionName ?? ''}:${deploymentGuideTarget.gpuModel ?? ''}`}
+          target={deploymentGuideTarget}
+        />
+      ) : isMiniMaxImageGuide && deploymentGuideTarget ? (
+        <MiniMaxH3ImageDeploymentGuideContent
+          key={`${deploymentGuideTarget.preset.id}:${deploymentGuideTarget.sessionName ?? ''}:${deploymentGuideTarget.gpuModel ?? ''}`}
+          target={deploymentGuideTarget}
+        />
+      ) : isQwenEditGuide && deploymentGuideTarget ? (
+        <QwenImageEditDeploymentGuideContent
           key={`${deploymentGuideTarget.preset.id}:${deploymentGuideTarget.sessionName ?? ''}:${deploymentGuideTarget.gpuModel ?? ''}`}
           target={deploymentGuideTarget}
         />
@@ -734,6 +751,22 @@ export function DeploymentGuideModal() {
                       className="h-3.5 w-3.5 rounded border-slate-300"
                     />
                     <span>HF Transfer 高速拉取</span>
+                  </label>
+                  <label className="col-span-2 flex items-center gap-2 text-xs text-slate-700">
+                    <input
+                      type="checkbox"
+                      checked={config.enableCharacterSwapLora}
+                      onChange={(e) =>
+                        setConfig((prev) => ({
+                          ...prev,
+                          enableCharacterSwapLora: e.target.checked,
+                        }))
+                      }
+                      className="h-3.5 w-3.5 rounded border-slate-300"
+                    />
+                    <span>
+                      Ref2VA 视频换人 LoRA (h3_character_swap_v1.5)
+                    </span>
                   </label>
                 </div>
               </div>
