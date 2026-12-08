@@ -2,6 +2,7 @@
   "name": "colab-dashboard",
   "version": "0.1.0",
   "private": true,
+  "license": "MIT",
   "scripts": {
     "dev": "next dev -H ${COLAB_DASHBOARD_HOST:-127.0.0.1} -p ${PORT:-3000}",
     "build": "next build",
