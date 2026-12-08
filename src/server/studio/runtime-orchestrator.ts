@@ -1,9 +1,12 @@
 import 'server-only';
 import {
   DEFAULT_DRIVE_MODEL_DIR,
+  DEFAULT_MINIMAX_H3_IMAGE_DRIVE_MODEL_DIR,
   type MiniMaxH3DeploymentConfig,
+  type MiniMaxH3ImageDeploymentConfig,
 } from '@/lib/schemas/deployment';
 import type {
+  StudioModelId,
   StudioRuntimePrepareRequest,
   StudioRuntimeSnapshot,
 } from '@/lib/schemas/studio';
@@ -11,6 +14,10 @@ import {
   getMiniMaxH3GpuProfile,
   resolveMiniMaxH3Files,
 } from '@/lib/deployments/minimax-h3';
+import {
+  getMiniMaxH3ImageGpuProfile,
+  resolveMiniMaxH3ImageFiles,
+} from '@/lib/deployments/minimax-h3-image';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
@@ -37,6 +44,7 @@ import {
 
 interface PrepareJobState {
   sessionName: string;
+  modelId: StudioModelId;
   gpuModel: string | null;
   useDriveCache: boolean;
   prepareState: 'idle' | 'preparing' | 'ready' | 'error';
@@ -83,7 +91,10 @@ function appendLogLines(state: PrepareJobState, chunkText: string): void {
       state.stageText = '2/5 校验权重存储路径（Drive / NVMe）';
       state.progressPercent = 30;
     } else if (line.includes('==> 3/5')) {
-      state.stageText = '3/5 安装 ComfyUI 与 MiniMax-H3 节点组件';
+      state.stageText =
+        state.modelId === 'minimax-h3-image'
+          ? '3/5 安装最新版 ComfyUI 与 MiniMax-H3-Image 节点'
+          : '3/5 安装 ComfyUI 与 MiniMax-H3 节点组件';
       state.progressPercent = 50;
     } else if (line.includes('==> 4/5')) {
       state.stageText = '4/5 下载或同步量化权重文件';
@@ -106,37 +117,72 @@ function buildStudioPrepareScript(
   input: StudioRuntimePrepareRequest,
   gpuModel: string | null,
 ): string {
-  const profile = getMiniMaxH3GpuProfile(gpuModel);
-  const deployCfg: MiniMaxH3DeploymentConfig = {
-    templateId: 'minimax-h3',
-    workflow: input.workflow,
-    driveModelDir: input.driveModelDir ?? DEFAULT_DRIVE_MODEL_DIR,
-    driveCacheMode: input.useDriveCache
-      ? (input.driveCacheMode ?? profile.recommendedDriveMode)
-      : 'nvme-sync',
-    turboMode: input.turboMode,
-    attentionMode: input.attentionMode,
-    enableAdaptiveCache: false,
-    enableClipCache: false,
-    enableTorchCompile: false,
-    enableHfTransfer: true,
-    exposureMode: 'ssh-tunnel',
-  };
+  const isImage = input.modelId === 'minimax-h3-image';
+  const profile = isImage
+    ? getMiniMaxH3ImageGpuProfile(gpuModel)
+    : getMiniMaxH3GpuProfile(gpuModel);
 
-  // Ensure both ref2va and fl2va turbo LoRAs + matched weights can run cleanly if user switches mode in Studio.
-  const primaryFiles = resolveMiniMaxH3Files(profile.gpuModel, deployCfg);
-  const altWorkflow = deployCfg.workflow === 'ref2va' ? 'fl2va' : 'ref2va';
-  const altFiles = resolveMiniMaxH3Files(profile.gpuModel, {
-    ...deployCfg,
-    workflow: altWorkflow,
-  });
-  const seen = new Set<string>();
-  const combinedFiles = [...primaryFiles, ...altFiles].filter((f) => {
-    const key = `${f.comfySubdir}/${f.filename}`;
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  });
+  let combinedFiles: Array<{
+    repoId: string;
+    hfPath: string;
+    comfySubdir: string;
+    filename: string;
+    role: string;
+  }>;
+  let effectiveDriveCacheMode: 'nvme-sync' | 'drive-symlink';
+
+  if (isImage) {
+    const imageCfg: MiniMaxH3ImageDeploymentConfig = {
+      templateId: 'minimax-h3-image',
+      workflow: 't2i',
+      quantPreset: input.quantPreset ?? 'auto',
+      promptEnhancer: input.promptEnhancer ?? 'none',
+      driveModelDir:
+        input.driveModelDir ?? DEFAULT_MINIMAX_H3_IMAGE_DRIVE_MODEL_DIR,
+      driveCacheMode: input.useDriveCache
+        ? (input.driveCacheMode ?? profile.recommendedDriveMode)
+        : 'nvme-sync',
+      attentionMode: input.attentionMode,
+      enableClipCache: true,
+      enableTorchCompile: false,
+      enableHfTransfer: true,
+      exposureMode: 'ssh-tunnel',
+    };
+    effectiveDriveCacheMode = imageCfg.driveCacheMode;
+    combinedFiles = resolveMiniMaxH3ImageFiles(profile.gpuModel, imageCfg);
+  } else {
+    const deployCfg: MiniMaxH3DeploymentConfig = {
+      templateId: 'minimax-h3',
+      workflow: input.workflow,
+      driveModelDir: input.driveModelDir ?? DEFAULT_DRIVE_MODEL_DIR,
+      driveCacheMode: input.useDriveCache
+        ? (input.driveCacheMode ?? profile.recommendedDriveMode)
+        : 'nvme-sync',
+      turboMode: input.turboMode,
+      attentionMode: input.attentionMode,
+      enableAdaptiveCache: false,
+      enableClipCache: false,
+      enableTorchCompile: false,
+      enableHfTransfer: true,
+      exposureMode: 'ssh-tunnel',
+    };
+    effectiveDriveCacheMode = deployCfg.driveCacheMode;
+
+    // Ensure both ref2va and fl2va turbo LoRAs + matched weights can run cleanly if user switches mode in Studio.
+    const primaryFiles = resolveMiniMaxH3Files(profile.gpuModel, deployCfg);
+    const altWorkflow = deployCfg.workflow === 'ref2va' ? 'fl2va' : 'ref2va';
+    const altFiles = resolveMiniMaxH3Files(profile.gpuModel, {
+      ...deployCfg,
+      workflow: altWorkflow,
+    });
+    const seen = new Set<string>();
+    combinedFiles = [...primaryFiles, ...altFiles].filter((f) => {
+      const key = `${f.comfySubdir}/${f.filename}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  }
 
   const filesJson = JSON.stringify(
     combinedFiles.map((item) => ({
@@ -160,14 +206,21 @@ function buildStudioPrepareScript(
     '/content/extra_model_paths.yaml',
   ];
 
-  const storageBaseDir = input.useDriveCache
-    ? (input.driveModelDir ?? DEFAULT_DRIVE_MODEL_DIR)
+  const defaultDriveDir = isImage
+    ? DEFAULT_MINIMAX_H3_IMAGE_DRIVE_MODEL_DIR
+    : DEFAULT_DRIVE_MODEL_DIR;
+  const localCacheDir = isImage
+    ? '/content/cache/minimax-h3-image'
     : '/content/cache/minimax-h3';
 
+  const storageBaseDir = input.useDriveCache
+    ? (input.driveModelDir ?? defaultDriveDir)
+    : localCacheDir;
+
   const activeModelBaseDir =
-    input.useDriveCache && deployCfg.driveCacheMode === 'drive-symlink'
+    input.useDriveCache && effectiveDriveCacheMode === 'drive-symlink'
       ? storageBaseDir
-      : '/content/cache/minimax-h3';
+      : localCacheDir;
 
   return `#!/usr/bin/env python3
 import json
@@ -179,10 +232,12 @@ import time
 import urllib.request
 from pathlib import Path
 
+MODEL_ID = ${JSON.stringify(input.modelId)}
 USE_DRIVE_CACHE = ${input.useDriveCache ? 'True' : 'False'}
 DRIVE_MODEL_DIR = ${JSON.stringify(storageBaseDir)}
+SHARED_VIDEO_DRIVE_DIR = ${JSON.stringify(DEFAULT_DRIVE_MODEL_DIR)}
 ACTIVE_MODEL_DIR = ${JSON.stringify(activeModelBaseDir)}
-DRIVE_CACHE_MODE = ${JSON.stringify(deployCfg.driveCacheMode)}
+DRIVE_CACHE_MODE = ${JSON.stringify(effectiveDriveCacheMode)}
 COMFY_DIR = "/content/ComfyUI"
 ATTENTION_MODE = ${JSON.stringify(input.attentionMode)}
 LAUNCH_FLAGS = ${JSON.stringify(launchFlags)}
@@ -219,7 +274,7 @@ def check_storage():
 
 
 def install_comfyui():
-    print("==> 3/5 安装 ComfyUI 与 MiniMax-H3 节点组件", flush=True)
+    print(f"==> 3/5 安装 ComfyUI 与 {MODEL_ID} 节点组件", flush=True)
     comfy_path = Path(COMFY_DIR)
     if not (comfy_path / ".git").exists():
         tmp_input = Path("/content/_preserve_comfy_input")
@@ -233,6 +288,9 @@ def install_comfyui():
             for item in tmp_input.iterdir():
                 shutil.move(str(item), str(comfy_path / "input" / item.name))
             shutil.rmtree(tmp_input, ignore_errors=True)
+    elif MODEL_ID == "minimax-h3-image":
+        print("[UPDATE] 更新 ComfyUI 以确保包含原生 MiniMaxH3ImageConditioning 节点", flush=True)
+        run(["git", "-C", COMFY_DIR, "pull", "--ff-only"], check=False)
     else:
         print("[SKIP] ComfyUI 仓库已存在", flush=True)
 
@@ -255,7 +313,7 @@ def install_comfyui():
 
 
 def sync_weights():
-    print("==> 4/5 下载或同步 MiniMax-H3 权重文件", flush=True)
+    print(f"==> 4/5 下载或同步 {MODEL_ID} 权重文件", flush=True)
     os.environ["HF_HUB_ENABLE_HF_TRANSFER"] = "1"
     os.environ["HF_XET_HIGH_PERFORMANCE"] = "1"
     from huggingface_hub import hf_hub_download  # type: ignore
@@ -268,6 +326,15 @@ def sync_weights():
             size_gb = target_file.stat().st_size / (1024**3)
             print(f"[SKIP cached] {entry['role']}: {entry['filename']} ({size_gb:.2f} GB)", flush=True)
             continue
+        if MODEL_ID == "minimax-h3-image":
+            for candidate_root in ["/content/cache/minimax-h3", SHARED_VIDEO_DRIVE_DIR]:
+                shared_file = Path(candidate_root) / entry["comfy_subdir"] / entry["filename"]
+                if shared_file.exists() and shared_file.stat().st_size > 1_048_576:
+                    print(f"[REUSE shared cache] {shared_file} -> {target_file}", flush=True)
+                    shutil.copy2(str(shared_file), str(target_file))
+                    break
+            if target_file.exists() and target_file.stat().st_size > 1_048_576:
+                continue
         print(f"[DOWNLOAD] {entry['role']}: {entry['hf_path']}", flush=True)
         hf_hub_download(
             repo_id=entry["repo_id"],
@@ -281,14 +348,46 @@ def sync_weights():
         Path(ACTIVE_MODEL_DIR).mkdir(parents=True, exist_ok=True)
         run(["rsync", "-ah", f"{DRIVE_MODEL_DIR}/", f"{ACTIVE_MODEL_DIR}/"])
 
-    yaml_content = f"""colab_studio_minimax_h3:
-  base_path: {ACTIVE_MODEL_DIR}
-  diffusion_models: diffusion_models
-  text_encoders: text_encoders
-  vae: vae
-  loras: loras
-"""
-    Path("/content/extra_model_paths.yaml").write_text(yaml_content, encoding="utf-8")
+    yaml_lines = []
+    if Path("/content/cache/minimax-h3").exists() or (MODEL_ID == "minimax-h3"):
+        v_base = ACTIVE_MODEL_DIR if MODEL_ID == "minimax-h3" else "/content/cache/minimax-h3"
+        yaml_lines.extend([
+            "colab_studio_minimax_h3:",
+            f"  base_path: {v_base}",
+            "  diffusion_models: diffusion_models",
+            "  text_encoders: text_encoders",
+            "  vae: vae",
+            "  loras: loras",
+        ])
+    elif Path(SHARED_VIDEO_DRIVE_DIR).exists():
+        yaml_lines.extend([
+            "colab_studio_minimax_h3:",
+            f"  base_path: {SHARED_VIDEO_DRIVE_DIR}",
+            "  diffusion_models: diffusion_models",
+            "  text_encoders: text_encoders",
+            "  vae: vae",
+            "  loras: loras",
+        ])
+
+    if Path("/content/cache/minimax-h3-image").exists() or (MODEL_ID == "minimax-h3-image"):
+        i_base = ACTIVE_MODEL_DIR if MODEL_ID == "minimax-h3-image" else "/content/cache/minimax-h3-image"
+        yaml_lines.extend([
+            "colab_studio_minimax_h3_image:",
+            f"  base_path: {i_base}",
+            "  diffusion_models: diffusion_models",
+            "  text_encoders: text_encoders",
+            "  vae: vae",
+        ])
+    elif Path("/content/drive/MyDrive/colab-models/minimax-h3-image").exists():
+        yaml_lines.extend([
+            "colab_studio_minimax_h3_image:",
+            "  base_path: /content/drive/MyDrive/colab-models/minimax-h3-image",
+            "  diffusion_models: diffusion_models",
+            "  text_encoders: text_encoders",
+            "  vae: vae",
+        ])
+
+    Path("/content/extra_model_paths.yaml").write_text("\\n".join(yaml_lines) + "\\n", encoding="utf-8")
     print("[OK] 已写入 /content/extra_model_paths.yaml", flush=True)
 
 
@@ -367,12 +466,15 @@ export async function startPrepareRuntime(
 
   const state: PrepareJobState = {
     sessionName: input.sessionName,
+    modelId: input.modelId,
     gpuModel: input.gpuModel ?? null,
     useDriveCache: input.useDriveCache,
     prepareState: 'preparing',
     stageText: '正在准备执行环境…',
     progressPercent: 5,
-    logLines: [`[STUDIO] 启动实例 ${input.sessionName} 的 MiniMax-H3 运行时初始化`],
+    logLines: [
+      `[STUDIO] 启动实例 ${input.sessionName} 的 ${input.modelId === 'minimax-h3-image' ? 'MiniMax-H3-Image' : 'MiniMax-H3'} 运行时初始化`,
+    ],
     child: null,
     mockTimer: null,
     tempScriptPath: null,
@@ -384,10 +486,12 @@ export async function startPrepareRuntime(
     if (input.useDriveCache) {
       markSessionDriveMounted(input.sessionName, true);
     }
+    const modelLabel =
+      input.modelId === 'minimax-h3-image' ? 'MiniMax-H3-Image' : 'MiniMax-H3';
     const stages = [
       { pct: 20, msg: '==> 1/5 检查 GPU 与磁盘状态 (Mock A100)' },
       { pct: 40, msg: '==> 2/5 校验权重存储模式' },
-      { pct: 60, msg: '==> 3/5 安装 ComfyUI 与 MiniMax-H3 节点组件' },
+      { pct: 60, msg: `==> 3/5 安装 ComfyUI 与 ${modelLabel} 节点组件` },
       { pct: 80, msg: '==> 4/5 跳过重复下载（Mock 已缓存量化权重）' },
       { pct: 100, msg: '==> 5/5 ComfyUI 已就绪' },
     ];
@@ -533,16 +637,31 @@ export async function getRuntimeSnapshot(
   let availableModels: StudioRuntimeSnapshot['availableModels'] = null;
   if (comfyUrl) {
     if (envCfg.cliMode === 'mock') {
-      const files = resolveMiniMaxH3Files(prep?.gpuModel ?? 'A100');
+      const videoFiles = resolveMiniMaxH3Files(prep?.gpuModel ?? 'A100');
+      const imageFiles = resolveMiniMaxH3ImageFiles(prep?.gpuModel ?? 'A100');
+      const allFiles = [...videoFiles, ...imageFiles];
+      const uniq = (arr: string[]) => Array.from(new Set(arr));
       availableModels = {
-        unets: files
-          .filter((f) => f.comfySubdir === 'diffusion_models')
-          .map((f) => f.filename),
-        clips: files
-          .filter((f) => f.comfySubdir === 'text_encoders')
-          .map((f) => f.filename),
-        vaes: files.filter((f) => f.comfySubdir === 'vae').map((f) => f.filename),
-        loras: files.filter((f) => f.comfySubdir === 'loras').map((f) => f.filename),
+        unets: uniq(
+          allFiles
+            .filter((f) => f.comfySubdir === 'diffusion_models')
+            .map((f) => f.filename),
+        ),
+        clips: uniq(
+          allFiles
+            .filter((f) => f.comfySubdir === 'text_encoders')
+            .map((f) => f.filename),
+        ),
+        vaes: uniq(
+          allFiles
+            .filter((f) => f.comfySubdir === 'vae')
+            .map((f) => f.filename),
+        ),
+        loras: uniq(
+          videoFiles
+            .filter((f) => f.comfySubdir === 'loras')
+            .map((f) => f.filename),
+        ),
       };
     } else {
       try {
@@ -584,6 +703,7 @@ export async function getRuntimeSnapshot(
 
   return {
     sessionName: normalized,
+    preparedModelId: prep?.modelId ?? null,
     mode: envCfg.cliMode,
     prepareState,
     stageText,

@@ -184,7 +184,7 @@ export function StudioGallery({
               暂无本地生成记录
             </p>
             <p className="max-w-sm text-[11px] text-slate-400">
-              在左侧上传参考图并输入描述，生成完成后的视频将自动下载至此并支持播放与导出。
+              在左侧上传参考图或输入提示词，生成完成后的视频与高清图片将自动下载至此并支持播放、预览与导出。
             </p>
           </div>
         ) : (
@@ -239,10 +239,14 @@ export function StudioGallery({
                         )}
 
                         <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase text-slate-700">
-                          {job.params.mode} · {job.params.turboMode}
+                          {job.params.modelId === 'minimax-h3-image'
+                            ? `${job.params.mode} · ${job.params.steps} 步 · shift ${job.params.shift}`
+                            : `${job.params.mode} · ${job.params.turboMode}`}
                         </span>
                         <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] text-slate-600">
-                          {job.params.width}×{job.params.height}
+                          {job.params.width === 0 && job.params.height === 0
+                            ? '自动尺寸'
+                            : `${job.params.width}×${job.params.height}`}
                         </span>
                         {job.gpuModel && (
                           <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] text-slate-600">

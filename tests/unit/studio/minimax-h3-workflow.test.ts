@@ -9,15 +9,17 @@ import { getStudioCatalog } from '@/lib/studio/registry';
 import { miniMaxH3GenerateParamsSchema } from '@/lib/schemas/studio';
 
 describe('Studio registry & MiniMax-H3 workflow builder', () => {
-  it('exposes video workspace as ready and reserves image workspace as planned', () => {
+  it('exposes both video and image workspaces as ready in Studio catalog', () => {
     const catalog = getStudioCatalog();
     const videoWs = catalog.workspaces.find((w) => w.modality === 'video');
     const imageWs = catalog.workspaces.find((w) => w.modality === 'image');
 
     expect(videoWs?.status).toBe('ready');
     expect(videoWs?.defaultModelId).toBe('minimax-h3');
-    expect(imageWs?.status).toBe('planned');
+    expect(imageWs?.status).toBe('ready');
+    expect(imageWs?.defaultModelId).toBe('minimax-h3-image');
     expect(catalog.models.map((m) => m.id)).toContain('minimax-h3');
+    expect(catalog.models.map((m) => m.id)).toContain('minimax-h3-image');
   });
 
   it('snaps dimensions to multiples of 32 and length to 17k+5 frame grid', () => {

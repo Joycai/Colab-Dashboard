@@ -29,6 +29,7 @@ import {
 } from '@/lib/deployments/minimax-h3';
 import type { GpuModel } from '@/lib/schemas/common';
 import { LlmDeploymentGuideContent } from '@/components/presets/llm-deployment-guide-content';
+import { MiniMaxH3ImageDeploymentGuideContent } from '@/components/presets/minimax-h3-image-deployment-guide-content';
 import {
   DEFAULT_MINIMAX_H3_DEPLOYMENT,
   type MiniMaxH3DeploymentConfig,
@@ -226,6 +227,8 @@ export function DeploymentGuideModal() {
 
   const isLlmGuide =
     deploymentGuideTarget?.preset.deployment?.templateId === 'hf-gguf-llm';
+  const isMiniMaxImageGuide =
+    deploymentGuideTarget?.preset.deployment?.templateId === 'minimax-h3-image';
 
   return (
     <dialog
@@ -239,6 +242,11 @@ export function DeploymentGuideModal() {
     >
       {isLlmGuide && deploymentGuideTarget ? (
         <LlmDeploymentGuideContent
+          key={`${deploymentGuideTarget.preset.id}:${deploymentGuideTarget.sessionName ?? ''}:${deploymentGuideTarget.gpuModel ?? ''}`}
+          target={deploymentGuideTarget}
+        />
+      ) : isMiniMaxImageGuide && deploymentGuideTarget ? (
+        <MiniMaxH3ImageDeploymentGuideContent
           key={`${deploymentGuideTarget.preset.id}:${deploymentGuideTarget.sessionName ?? ''}:${deploymentGuideTarget.gpuModel ?? ''}`}
           target={deploymentGuideTarget}
         />

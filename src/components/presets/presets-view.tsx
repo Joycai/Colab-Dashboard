@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from 'react';
 import {
   Bot,
   Copy,
+  ImageIcon,
   Layers,
   Pencil,
   Play,
@@ -242,6 +243,19 @@ export function PresetsView() {
                       </span>
                     </>
                   )}
+                  {preset.deployment?.templateId === 'minimax-h3-image' && (
+                    <>
+                      <span className="rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700">
+                        4K 生图模板
+                      </span>
+                      <span className="rounded-md border border-sky-200 bg-sky-50 px-2 py-0.5 text-[11px] font-medium text-sky-700">
+                        6-Step CFG-1
+                      </span>
+                      <span className="rounded-md border border-slate-200 bg-slate-100 px-2 py-0.5 font-mono text-[11px] text-slate-700">
+                        {preset.deployment.quantPreset} · Drive 复用
+                      </span>
+                    </>
+                  )}
                   {preset.deployment?.templateId === 'hf-gguf-llm' && (
                     <>
                       <span className="rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700">
@@ -292,7 +306,8 @@ export function PresetsView() {
                   {preset.deployment && (
                     <div
                       className={
-                        preset.deployment.templateId === 'hf-gguf-llm'
+                        preset.deployment.templateId === 'hf-gguf-llm' ||
+                        preset.deployment.templateId === 'minimax-h3-image'
                           ? 'grid grid-cols-2 gap-1.5'
                           : ''
                       }
@@ -312,6 +327,15 @@ export function PresetsView() {
                         >
                           <Bot className="h-3.5 w-3.5" />
                           <span>LLM API 控制台</span>
+                        </Link>
+                      )}
+                      {preset.deployment.templateId === 'minimax-h3-image' && (
+                        <Link
+                          href="/studio?modality=image"
+                          className="inline-flex w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-sky-300 bg-sky-50 px-3 py-1.5 text-xs font-medium text-sky-800 hover:bg-sky-100"
+                        >
+                          <ImageIcon className="h-3.5 w-3.5" />
+                          <span>生图工作台</span>
                         </Link>
                       )}
                     </div>

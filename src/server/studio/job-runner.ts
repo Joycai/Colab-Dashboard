@@ -6,6 +6,11 @@ import {
   type MiniMaxH3WeightSelection,
   resolveMiniMaxH3WeightSelection,
 } from '@/lib/studio/models/minimax-h3';
+import {
+  buildMiniMaxH3ImageComfyWorkflow,
+  type MiniMaxH3ImageWeightSelection,
+  resolveMiniMaxH3ImageWeightSelection,
+} from '@/lib/studio/models/minimax-h3-image';
 import type {
   CreateStudioJobRequest,
   PublicStudioJob,
@@ -61,6 +66,9 @@ function getJobsStore(): JobsGlobalStore {
 
 function collectInputAssetIds(request: CreateStudioJobRequest): string[] {
   const { params } = request;
+  if (params.modelId === 'minimax-h3-image') {
+    return params.mode === 'edit' ? Array.from(new Set(params.refAssetIds)) : [];
+  }
   const ids: string[] = [];
   if (params.mode === 'ref2va') {
     ids.push(...params.refAssetIds);
@@ -96,6 +104,9 @@ async function resolveRemoteWeights(
   weights: MiniMaxH3WeightSelection;
   hasSagePatchNode: boolean;
 }> {
+  if (request.params.modelId !== 'minimax-h3') {
+    throw new Error('resolveRemoteWeights only accepts minimax-h3 video jobs');
+  }
   const desired = resolveMiniMaxH3WeightSelection(
     request.gpuModel,
     request.params.mode,
@@ -140,10 +151,11 @@ async function resolveRemoteWeights(
       vaes.find((v) => v.includes('audio_vae')) ??
       desired.audioVae;
 
+    const { mode } = request.params;
     let matchedLora = desired.lora;
     if (matchedLora) {
       const token =
-        request.params.mode === 'ref2va'
+        mode === 'ref2va'
           ? 'ref2v_turbo'
           : request.params.turboMode === 'turbo-4step'
             ? 'fl2v_turbo_4step'
@@ -170,6 +182,109 @@ async function resolveRemoteWeights(
     return {
       weights: desired,
       hasSagePatchNode: false,
+    };
+  }
+}
+
+function detectImageConditioningAutogrow(objectInfo: Record<string, unknown>): {
+  prefix: string;
+  startIndex: number;
+} {
+  const nodeMeta = objectInfo['MiniMaxH3ImageConditioning'] as
+    | {
+        input?: {
+          optional?: {
+            images?: unknown;
+          };
+        };
+      }
+    | undefined;
+  const imagesSpec = nodeMeta?.input?.optional?.images;
+  if (Array.isArray(imagesSpec) && imagesSpec[0] === 'AUTOGROW') {
+    const opts = (imagesSpec[1] ?? {}) as {
+      template?: { prefix?: string; start?: number };
+    };
+    const rawPrefix = opts.template?.prefix;
+    if (typeof rawPrefix === 'string' && rawPrefix.length > 0) {
+      const normalizedPrefix = rawPrefix.startsWith('images.')
+        ? rawPrefix
+        : `images.${rawPrefix}`;
+      const startIdx =
+        typeof opts.template?.start === 'number' ? opts.template.start : 1;
+      return { prefix: normalizedPrefix, startIndex: startIdx };
+    }
+  }
+  return { prefix: 'images.image_', startIndex: 1 };
+}
+
+async function resolveRemoteImageWeights(
+  baseUrl: string,
+  request: CreateStudioJobRequest,
+): Promise<{
+  weights: MiniMaxH3ImageWeightSelection;
+  hasSagePatchNode: boolean;
+  autogrow: { prefix: string; startIndex: number };
+}> {
+  const desired = resolveMiniMaxH3ImageWeightSelection(request.gpuModel);
+
+  try {
+    const [unetInfo, clipInfo, vaeInfo, condInfo, sageInfo] =
+      await Promise.all([
+        getObjectInfo(baseUrl, 'UNETLoader'),
+        getObjectInfo(baseUrl, 'CLIPLoader'),
+        getObjectInfo(baseUrl, 'VAELoader'),
+        getObjectInfo(baseUrl, 'MiniMaxH3ImageConditioning').catch(() => ({})),
+        getObjectInfo(
+          baseUrl,
+          'MiniMaxH3MemoryEfficientSageAttentionPatch',
+        ).catch(() => ({})),
+      ]);
+
+    const unets = extractChoiceListFromObjectInfo(
+      unetInfo,
+      'UNETLoader',
+      'unet_name',
+    );
+    const clips = extractChoiceListFromObjectInfo(
+      clipInfo,
+      'CLIPLoader',
+      'clip_name',
+    );
+    const vaes = extractChoiceListFromObjectInfo(
+      vaeInfo,
+      'VAELoader',
+      'vae_name',
+    );
+
+    const matchedDit =
+      unets.find((u) => u === desired.dit) ??
+      unets.find((u) => u.toLowerCase().includes('minimax_h3_image')) ??
+      desired.dit;
+    const matchedClip =
+      clips.find((c) => c === desired.textEncoder) ??
+      clips.find((c) => c.toLowerCase().includes('qwen3vl')) ??
+      desired.textEncoder;
+    const matchedVae =
+      vaes.find((v) => v === desired.vae) ??
+      vaes.find((v) => v.toLowerCase().includes('image_vae')) ??
+      desired.vae;
+
+    return {
+      weights: {
+        dit: matchedDit,
+        textEncoder: matchedClip,
+        vae: matchedVae,
+      },
+      hasSagePatchNode: Boolean(
+        sageInfo && 'MiniMaxH3MemoryEfficientSageAttentionPatch' in sageInfo,
+      ),
+      autogrow: detectImageConditioningAutogrow(condInfo),
+    };
+  } catch {
+    return {
+      weights: desired,
+      hasSagePatchNode: false,
+      autogrow: { prefix: 'images.image_', startIndex: 1 },
     };
   }
 }
@@ -288,55 +403,105 @@ async function executeRealStudioJob(
       uploadedByAssetId.set(assetId, uploadedName);
     }
 
-    const { weights, hasSagePatchNode } = await resolveRemoteWeights(
-      baseUrl,
-      request,
-    );
+    let runWithSage = false;
+    let submitAndWait: (useSage: boolean) => Promise<Awaited<ReturnType<typeof waitForComfyPromptCompletion>>>;
 
-    const runWithSage =
-      request.params.attentionMode === 'scoped-sage' && hasSagePatchNode;
-    const filenamePrefix = `video/studio_${jobId.slice(0, 8)}`;
+    if (request.params.modelId === 'minimax-h3-image') {
+      const imageParams = request.params;
+      const { weights, hasSagePatchNode, autogrow } =
+        await resolveRemoteImageWeights(baseUrl, request);
+      runWithSage =
+        imageParams.attentionMode === 'scoped-sage' && hasSagePatchNode;
+      const filenamePrefix = `image/studio_${jobId.slice(0, 8)}`;
 
-    const submitAndWait = async (useSage: boolean) => {
-      const workflow = buildMiniMaxH3ComfyWorkflow({
-        params: request.params,
-        weights,
-        uploadedRefFilenames: request.params.refAssetIds.map(
-          (id) => uploadedByAssetId.get(id) ?? '',
-        ),
-        uploadedFirstFrameFilename: request.params.firstFrameAssetId
-          ? uploadedByAssetId.get(request.params.firstFrameAssetId)
-          : undefined,
-        uploadedLastFrameFilename: request.params.lastFrameAssetId
-          ? uploadedByAssetId.get(request.params.lastFrameAssetId)
-          : undefined,
-        filenamePrefix,
-        useScopedSagePatch: useSage,
-      });
+      submitAndWait = async (useSage: boolean) => {
+        const workflow = buildMiniMaxH3ImageComfyWorkflow({
+          params: imageParams,
+          weights,
+          uploadedRefFilenames: imageParams.refAssetIds.map(
+            (id) => uploadedByAssetId.get(id) ?? '',
+          ),
+          filenamePrefix,
+          useScopedSagePatch: useSage,
+          imageInputPrefix: autogrow.prefix,
+          imageInputStartIndex: autogrow.startIndex,
+        });
 
-      const { promptId } = await queueComfyPrompt(baseUrl, workflow);
-      await updateJobRecord(
-        jobId,
-        (cur) => ({
-          ...cur,
-          status: 'running',
+        const { promptId } = await queueComfyPrompt(baseUrl, workflow);
+        await updateJobRecord(
+          jobId,
+          (cur) => ({
+            ...cur,
+            status: 'running',
+            promptId,
+            usedSageAttention: useSage,
+            progressText: `已入队 ComfyUI (${promptId.slice(0, 8)})，开始生图推理…`,
+            updatedAt: new Date().toISOString(),
+          }),
+          dataDir,
+        );
+
+        return waitForComfyPromptCompletion(
+          baseUrl,
           promptId,
-          usedSageAttention: useSage,
-          progressText: `已入队 ComfyUI (${promptId.slice(0, 8)})，开始推理…`,
-          updatedAt: new Date().toISOString(),
-        }),
-        dataDir,
+          jobId,
+          startedAt,
+          signal,
+          dataDir,
+        );
+      };
+    } else {
+      const videoParams = request.params;
+      const { weights, hasSagePatchNode } = await resolveRemoteWeights(
+        baseUrl,
+        request,
       );
 
-      return waitForComfyPromptCompletion(
-        baseUrl,
-        promptId,
-        jobId,
-        startedAt,
-        signal,
-        dataDir,
-      );
-    };
+      runWithSage =
+        videoParams.attentionMode === 'scoped-sage' && hasSagePatchNode;
+      const filenamePrefix = `video/studio_${jobId.slice(0, 8)}`;
+
+      submitAndWait = async (useSage: boolean) => {
+        const workflow = buildMiniMaxH3ComfyWorkflow({
+          params: videoParams,
+          weights,
+          uploadedRefFilenames: videoParams.refAssetIds.map(
+            (id) => uploadedByAssetId.get(id) ?? '',
+          ),
+          uploadedFirstFrameFilename: videoParams.firstFrameAssetId
+            ? uploadedByAssetId.get(videoParams.firstFrameAssetId)
+            : undefined,
+          uploadedLastFrameFilename: videoParams.lastFrameAssetId
+            ? uploadedByAssetId.get(videoParams.lastFrameAssetId)
+            : undefined,
+          filenamePrefix,
+          useScopedSagePatch: useSage,
+        });
+
+        const { promptId } = await queueComfyPrompt(baseUrl, workflow);
+        await updateJobRecord(
+          jobId,
+          (cur) => ({
+            ...cur,
+            status: 'running',
+            promptId,
+            usedSageAttention: useSage,
+            progressText: `已入队 ComfyUI (${promptId.slice(0, 8)})，开始推理…`,
+            updatedAt: new Date().toISOString(),
+          }),
+          dataDir,
+        );
+
+        return waitForComfyPromptCompletion(
+          baseUrl,
+          promptId,
+          jobId,
+          startedAt,
+          signal,
+          dataDir,
+        );
+      };
+    }
 
     let history;
     try {
@@ -392,7 +557,13 @@ async function executeRealStudioJob(
             : 'video/mp4'
           : lower.endsWith('.jpg') || lower.endsWith('.jpeg')
             ? 'image/jpeg'
-            : 'image/png';
+            : lower.endsWith('.webp')
+              ? 'image/webp'
+              : 'image/png';
+      const resolvedWidth =
+        request.params.width > 0 ? request.params.width : undefined;
+      const resolvedHeight =
+        request.params.height > 0 ? request.params.height : undefined;
       const saved = await saveOutputAsset(
         {
           jobId,
@@ -400,11 +571,15 @@ async function executeRealStudioJob(
           filename: ref.filename,
           mimeType,
           kind: ref.kind,
-          width: request.params.width,
-          height: request.params.height,
-          durationSec: Number((request.params.length / 24).toFixed(2)),
-          fps: 24,
-          hasAudio: ref.kind === 'video',
+          ...(resolvedWidth ? { width: resolvedWidth } : {}),
+          ...(resolvedHeight ? { height: resolvedHeight } : {}),
+          ...(ref.kind === 'video' && request.params.modelId === 'minimax-h3'
+            ? {
+                durationSec: Number((request.params.length / 24).toFixed(2)),
+                fps: 24,
+                hasAudio: true,
+              }
+            : {}),
         },
         dataDir,
       );

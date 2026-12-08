@@ -18,6 +18,7 @@ import { ApiClientError, apiRequest } from '@/lib/api-client';
 import type { ColabInstance } from '@/lib/schemas/instance';
 import type { InstancePreset } from '@/lib/schemas/preset';
 import type {
+  StudioModality,
   StudioRuntimeSnapshot,
   StudioTunnelStatus,
 } from '@/lib/schemas/studio';
@@ -25,6 +26,7 @@ import { useConsole } from '@/components/console-provider';
 import { DriveMountModal } from './drive-mount-modal';
 
 interface RuntimeBarProps {
+  activeModality: StudioModality;
   instances: ColabInstance[];
   selectedSession: string | null;
   onSelectSession: (sessionName: string) => void;
@@ -34,6 +36,7 @@ interface RuntimeBarProps {
 }
 
 export function RuntimeBar({
+  activeModality,
   instances,
   selectedSession,
   onSelectSession,
@@ -50,10 +53,16 @@ export function RuntimeBar({
     null,
   );
 
+  const isImageModality = activeModality === 'image';
+  const targetModelId = isImageModality ? 'minimax-h3-image' : 'minimax-h3';
+  const targetModelLabel = isImageModality ? 'MiniMax-H3-Image' : 'MiniMax-H3';
+
   const selectedInstance =
     instances.find((item) => item.sessionName === selectedSession) ?? null;
-  const minimaxPreset =
-    presets.find((item) => item.deployment?.templateId === 'minimax-h3') ?? null;
+  const activePreset =
+    presets.find((item) => item.deployment?.templateId === targetModelId) ??
+    presets.find((item) => item.deployment?.templateId === 'minimax-h3') ??
+    null;
 
   const isPreparing = runtime?.prepareState === 'preparing';
   const comfyReady = Boolean(runtime?.comfyReady);
@@ -66,6 +75,7 @@ export function RuntimeBar({
         method: 'POST',
         body: JSON.stringify({
           sessionName: selectedSession,
+          modelId: targetModelId,
           gpuModel:
             selectedInstance?.acceleratorType === 'gpu' &&
             selectedInstance.acceleratorModel
@@ -73,6 +83,8 @@ export function RuntimeBar({
               : undefined,
           workflow: 'ref2va',
           turboMode: 'turbo-4step',
+          quantPreset: 'auto',
+          promptEnhancer: 'none',
           attentionMode: 'sdpa-flash',
           useDriveCache,
         }),
@@ -80,7 +92,7 @@ export function RuntimeBar({
       setLogsExpanded(true);
       notify({
         type: 'success',
-        message: '已开始初始化 MiniMax-H3 运行时，请在下方观察实时进度。',
+        message: `已开始初始化 ${targetModelLabel} 运行时，请在下方观察实时进度。`,
       });
       await onRefreshRuntime(selectedSession);
     } catch (err) {
@@ -179,11 +191,11 @@ export function RuntimeBar({
 
           <button
             type="button"
-            onClick={() => openLaunchModal(minimaxPreset)}
-            className="inline-flex items-center gap-1 whitespace-nowrap rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+            onClick={() => openLaunchModal(activePreset)}
+            className="btn-press inline-flex items-center gap-1 whitespace-nowrap rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
           >
             <Rocket className="h-3.5 w-3.5" />
-            <span>启动 MiniMax-H3 实例</span>
+            <span>启动 {targetModelLabel} 实例</span>
           </button>
 
           {selectedInstance && (

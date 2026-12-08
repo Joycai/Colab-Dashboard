@@ -202,4 +202,96 @@ describe('Plan 003 Studio API routes (mock mode)', () => {
     );
     expect(closeTunRes.status).toBe(200);
   });
+
+  it('runs end-to-end MiniMax-H3-Image prepare, edit job, PNG output asset retrieval, and cleanup', async () => {
+    const prepRes = await postPrepareRoute(
+      sameOriginJson('http://127.0.0.1:3000/api/studio/runtime/prepare', 'POST', {
+        sessionName: 'mock-img-a100',
+        modelId: 'minimax-h3-image',
+        gpuModel: 'A100',
+        quantPreset: 'auto',
+      }),
+    );
+    expect(prepRes.status).toBe(202);
+    const prepData = (await prepRes.json()).data;
+    expect(prepData.preparedModelId).toBe('minimax-h3-image');
+
+    const form = new FormData();
+    form.append('file', new Blob([TINY_PNG], { type: 'image/png' }), 'subject.png');
+    const uploadRes = await postUploadRoute(
+      new Request('http://127.0.0.1:3000/api/studio/uploads', {
+        method: 'POST',
+        headers: {
+          host: '127.0.0.1:3000',
+          origin: 'http://127.0.0.1:3000',
+        },
+        body: form,
+      }),
+    );
+    expect(uploadRes.status).toBe(201);
+    const uploadedAsset = (await uploadRes.json()).data;
+
+    const jobCreateRes = await postJobsRoute(
+      sameOriginJson('http://127.0.0.1:3000/api/studio/jobs', 'POST', {
+        sessionName: 'mock-img-a100',
+        gpuModel: 'A100',
+        modality: 'image',
+        params: {
+          modelId: 'minimax-h3-image',
+          mode: 'edit',
+          prompt: 'Keep <Picture 1> portrait in 4K watercolor poster style',
+          width: 2048,
+          height: 2048,
+          steps: 6,
+          shift: 6,
+          attentionMode: 'sdpa-flash',
+          refAssetIds: [uploadedAsset.id],
+        },
+      }),
+    );
+    expect(jobCreateRes.status).toBe(201);
+    const createdJob = (await jobCreateRes.json()).data;
+
+    let finalJob = createdJob;
+    for (let i = 0; i < 20; i++) {
+      await new Promise((r) => setTimeout(r, 150));
+      const detailRes = await getJobDetailRoute(
+        new Request(`http://127.0.0.1:3000/api/studio/jobs/${createdJob.id}`),
+        { params: Promise.resolve({ id: createdJob.id }) },
+      );
+      finalJob = (await detailRes.json()).data;
+      if (finalJob.status === 'succeeded') {
+        break;
+      }
+    }
+
+    expect(finalJob.status).toBe('succeeded');
+    expect(finalJob.modality).toBe('image');
+    expect(finalJob.outputAssets).toHaveLength(1);
+    expect(finalJob.outputAssets[0].kind).toBe('image');
+    expect(finalJob.outputAssets[0].mimeType).toBe('image/png');
+
+    const imgRes = await getAssetRoute(
+      new Request(
+        `http://127.0.0.1:3000/api/studio/assets/${finalJob.outputAssets[0].id}`,
+      ),
+      { params: Promise.resolve({ id: finalJob.outputAssets[0].id }) },
+    );
+    expect(imgRes.status).toBe(200);
+    expect(imgRes.headers.get('content-type')).toBe('image/png');
+
+    const listImageRes = await getJobsRoute(
+      new Request('http://127.0.0.1:3000/api/studio/jobs?modality=image'),
+    );
+    expect((await listImageRes.json()).data).toHaveLength(1);
+
+    const delJobRes = await deleteJobRoute(
+      sameOriginJson(
+        `http://127.0.0.1:3000/api/studio/jobs/${createdJob.id}?mode=remove`,
+        'DELETE',
+      ),
+      { params: Promise.resolve({ id: createdJob.id }) },
+    );
+    expect(delJobRes.status).toBe(200);
+  });
 });

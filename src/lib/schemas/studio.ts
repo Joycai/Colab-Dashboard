@@ -6,6 +6,8 @@ import {
 import {
   DRIVE_CACHE_MODES,
   MINIMAX_H3_ATTENTION_MODES,
+  MINIMAX_H3_IMAGE_PROMPT_ENHANCERS,
+  MINIMAX_H3_IMAGE_QUANT_PRESETS,
   MINIMAX_H3_TURBO_MODES,
   MINIMAX_H3_WORKFLOWS,
   driveModelDirSchema,
@@ -15,13 +17,21 @@ export const STUDIO_MODALITIES = ['video', 'image'] as const;
 export const studioModalitySchema = z.enum(STUDIO_MODALITIES);
 export type StudioModality = z.infer<typeof studioModalitySchema>;
 
-export const STUDIO_MODEL_IDS = ['minimax-h3'] as const;
+export const STUDIO_MODEL_IDS = ['minimax-h3', 'minimax-h3-image'] as const;
 export const studioModelIdSchema = z.enum(STUDIO_MODEL_IDS);
 export type StudioModelId = z.infer<typeof studioModelIdSchema>;
 
 export const MINIMAX_H3_STUDIO_MODES = ['ref2va', 'fl2va', 't2va'] as const;
 export const miniMaxH3StudioModeSchema = z.enum(MINIMAX_H3_STUDIO_MODES);
 export type MiniMaxH3StudioMode = z.infer<typeof miniMaxH3StudioModeSchema>;
+
+export const MINIMAX_H3_IMAGE_STUDIO_MODES = ['t2i', 'edit'] as const;
+export const miniMaxH3ImageStudioModeSchema = z.enum(
+  MINIMAX_H3_IMAGE_STUDIO_MODES,
+);
+export type MiniMaxH3ImageStudioMode = z.infer<
+  typeof miniMaxH3ImageStudioModeSchema
+>;
 
 export const STUDIO_ASSET_KINDS = ['video', 'image'] as const;
 export const studioAssetKindSchema = z.enum(STUDIO_ASSET_KINDS);
@@ -117,12 +127,91 @@ export type MiniMaxH3GenerateParams = z.infer<
   typeof miniMaxH3GenerateParamsSchema
 >;
 
-export const createStudioJobRequestSchema = z.object({
-  sessionName: sessionNameSchema,
-  gpuModel: gpuModelSchema.optional(),
-  modality: studioModalitySchema.default('video'),
-  params: miniMaxH3GenerateParamsSchema,
-});
+export const miniMaxH3ImageGenerateParamsSchema = z
+  .object({
+    modelId: z.literal('minimax-h3-image'),
+    mode: miniMaxH3ImageStudioModeSchema.default('t2i'),
+    prompt: z
+      .string()
+      .trim()
+      .min(1, '请输入图片描述提示词')
+      .max(4000, '提示词不能超过 4000 个字符'),
+    width: z
+      .number()
+      .int()
+      .refine(
+        (v) => v === 0 || (v >= 512 && v <= 6400 && v % 32 === 0),
+        '图片宽度必须为 0（自动匹配图 1）或 512~6400 且为 32 的倍数',
+      )
+      .default(2048),
+    height: z
+      .number()
+      .int()
+      .refine(
+        (v) => v === 0 || (v >= 512 && v <= 6400 && v % 32 === 0),
+        '图片高度必须为 0（自动匹配图 1）或 512~6400 且为 32 的倍数',
+      )
+      .default(2048),
+    steps: z.number().int().min(1).max(30).default(6),
+    shift: z.number().min(1).max(15).default(6),
+    attentionMode: z.enum(MINIMAX_H3_ATTENTION_MODES).default('sdpa-flash'),
+    seed: z.number().int().min(0).max(2_147_483_647).optional(),
+    refAssetIds: z.array(z.string().uuid()).max(16).default([]),
+  })
+  .superRefine((data, ctx) => {
+    if (data.mode === 'edit' && data.refAssetIds.length === 0) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['refAssetIds'],
+        message: '多图编辑模式至少需要上传 1 张主图或参考图',
+      });
+    }
+    if ((data.width === 0) !== (data.height === 0)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['width'],
+        message: '自动匹配尺寸时宽高须同时设为 0',
+      });
+    }
+  });
+
+export type MiniMaxH3ImageGenerateParams = z.infer<
+  typeof miniMaxH3ImageGenerateParamsSchema
+>;
+
+export const studioGenerateParamsSchema = z.union([
+  miniMaxH3GenerateParamsSchema,
+  miniMaxH3ImageGenerateParamsSchema,
+]);
+
+export type StudioGenerateParams = z.infer<typeof studioGenerateParamsSchema>;
+
+export const createStudioJobRequestSchema = z
+  .object({
+    sessionName: sessionNameSchema,
+    gpuModel: gpuModelSchema.optional(),
+    modality: studioModalitySchema.default('video'),
+    params: studioGenerateParamsSchema,
+  })
+  .superRefine((data, ctx) => {
+    if (data.modality === 'video' && data.params.modelId !== 'minimax-h3') {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['params', 'modelId'],
+        message: '视频工作台仅支持视频模型插件（minimax-h3）',
+      });
+    }
+    if (
+      data.modality === 'image' &&
+      data.params.modelId !== 'minimax-h3-image'
+    ) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['params', 'modelId'],
+        message: '图片工作台仅支持图片模型插件（minimax-h3-image）',
+      });
+    }
+  });
 
 export type CreateStudioJobRequest = z.infer<
   typeof createStudioJobRequestSchema
@@ -152,7 +241,7 @@ export const studioJobSchema = z.object({
   promptId: z.string().optional(),
   usedSageAttention: z.boolean().default(false),
   fallbackNotice: z.string().optional(),
-  params: miniMaxH3GenerateParamsSchema,
+  params: studioGenerateParamsSchema,
   inputAssetIds: z.array(z.string().uuid()).default([]),
   outputAssetIds: z.array(z.string().uuid()).default([]),
   elapsedSec: z.number().nonnegative().optional(),
@@ -181,8 +270,11 @@ export type StudioStoreFile = z.infer<typeof studioStoreFileSchema>;
 export const studioRuntimePrepareRequestSchema = z.object({
   sessionName: sessionNameSchema,
   gpuModel: gpuModelSchema.optional(),
+  modelId: studioModelIdSchema.default('minimax-h3'),
   workflow: z.enum(MINIMAX_H3_WORKFLOWS).default('ref2va'),
   turboMode: z.enum(MINIMAX_H3_TURBO_MODES).default('turbo-4step'),
+  quantPreset: z.enum(MINIMAX_H3_IMAGE_QUANT_PRESETS).default('auto'),
+  promptEnhancer: z.enum(MINIMAX_H3_IMAGE_PROMPT_ENHANCERS).default('none'),
   attentionMode: z.enum(MINIMAX_H3_ATTENTION_MODES).default('sdpa-flash'),
   useDriveCache: z.boolean().default(false),
   driveModelDir: driveModelDirSchema.optional(),
@@ -247,6 +339,7 @@ export interface StudioTunnelStatus {
 
 export interface StudioRuntimeSnapshot {
   sessionName: string | null;
+  preparedModelId?: StudioModelId | null;
   mode: 'real' | 'mock';
   prepareState: 'idle' | 'preparing' | 'ready' | 'error';
   stageText: string;
@@ -280,8 +373,8 @@ export interface StudioModelDescriptor {
   name: string;
   subtitle: string;
   status: 'ready' | 'planned';
-  deploymentTemplateId: 'minimax-h3';
-  supportedModes: MiniMaxH3StudioMode[];
+  deploymentTemplateId: 'minimax-h3' | 'minimax-h3-image';
+  supportedModes: Array<MiniMaxH3StudioMode | MiniMaxH3ImageStudioMode>;
   recommendedGpus: string[];
   description: string;
 }
