@@ -10,6 +10,7 @@ import {
 } from '@/app/api/instances/route';
 import {
   cancelOrDismissCreationTask,
+  classifyCreateFailure,
   reconcileAndMergeCreationTasks,
   resetCreationManagerState,
   setMockAsyncCreateDelayMs,
@@ -254,5 +255,56 @@ describe('Async Colab instance creation & cancellation', () => {
       previousStatus: 'failed',
     });
     expect(reconcileAndMergeCreationTasks([])).toHaveLength(0);
+  });
+
+  it('prioritizes stderr over stdout Creating session banner and classifies real CLI allocation failures', () => {
+    const baseInput = {
+      sessionName: 'minimax-h3-1gay',
+      acceleratorType: 'gpu' as const,
+      acceleratorModel: 'A100',
+      highMem: true,
+    };
+
+    const http503HighMem = classifyCreateFailure({
+      stdout: "[colab] Creating session 'minimax-h3-1gay'...\n",
+      stderr:
+        '[colab] Backend returned HTTP 503 while allocating A100. Otherwise, capacity for this runtime may be temporarily unavailable; wait and retry, try another accelerator or omit --high-mem.',
+      timedOut: false,
+      timeoutMs: 600_000,
+      input: baseInput,
+    });
+    expect(http503HighMem).toContain('HTTP 503');
+    expect(http503HighMem).toContain('去 High-RAM 重试');
+    expect(http503HighMem).not.toContain("Creating session 'minimax-h3-1gay'");
+
+    const http503Standard = classifyCreateFailure({
+      stdout: "[colab] Creating session 'minimax-h3-1gay'...\n",
+      stderr: '[colab] Backend returned HTTP 503 while allocating A100.',
+      timedOut: false,
+      timeoutMs: 600_000,
+      input: { ...baseInput, highMem: false },
+    });
+    expect(http503Standard).toContain('HTTP 503');
+    expect(http503Standard).not.toContain('去 High-RAM 重试');
+
+    const readTimeoutMsg = classifyCreateFailure({
+      stdout: "[colab] Creating session 'minimax-h3-1gay'...\n",
+      stderr:
+        '[colab] Allocation request for A100 timed out. Run `colab sessions` to check.',
+      timedOut: false,
+      timeoutMs: 600_000,
+      input: baseInput,
+    });
+    expect(readTimeoutMsg).toContain('分配请求超时');
+
+    const genericStderrMsg = classifyCreateFailure({
+      stdout: "[colab] Creating session 'minimax-h3-1gay'...\n",
+      stderr: 'Unexpected SSL handshake failure\n',
+      timedOut: false,
+      timeoutMs: 600_000,
+      input: baseInput,
+    });
+    expect(genericStderrMsg).toContain('Unexpected SSL handshake failure');
+    expect(genericStderrMsg).not.toContain("Creating session 'minimax-h3-1gay'");
   });
 });

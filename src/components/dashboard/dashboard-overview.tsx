@@ -45,6 +45,7 @@ export function DashboardOverview() {
     openDeploymentGuide,
     openStopModal,
     cancelInstanceCreation,
+    retryInstanceCreation,
     notify,
   } = useConsole();
 
@@ -495,25 +496,48 @@ export function DashboardOverview() {
                         <span>取消</span>
                       </button>
                     ) : isFailed ? (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          void cancelInstanceCreation(inst.sessionName).catch(
-                            (err: unknown) =>
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void retryInstanceCreation(
+                              inst,
+                              inst.highMem ? { disableHighMem: true } : undefined,
+                            ).catch((err: unknown) =>
                               notify({
                                 type: 'error',
                                 message:
                                   err instanceof ApiClientError
                                     ? err.message
-                                    : '移除失败记录失败',
+                                    : '重新创建实例失败',
                               }),
-                          )
-                        }
-                        className="btn-press inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-xs font-medium text-rose-700 hover:bg-rose-100"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                        <span>移除</span>
-                      </button>
+                            )
+                          }
+                          className="btn-press inline-flex items-center gap-1 whitespace-nowrap rounded-lg border border-sky-200 bg-sky-50 px-2.5 py-1 text-xs font-medium text-sky-800 hover:bg-sky-100"
+                        >
+                          <RefreshCw className="h-3.5 w-3.5" />
+                          <span>{inst.highMem ? '去 High-RAM 重试' : '重试'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void cancelInstanceCreation(inst.sessionName).catch(
+                              (err: unknown) =>
+                                notify({
+                                  type: 'error',
+                                  message:
+                                    err instanceof ApiClientError
+                                      ? err.message
+                                      : '移除失败记录失败',
+                                }),
+                            )
+                          }
+                          className="btn-press inline-flex items-center gap-1 whitespace-nowrap rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-xs font-medium text-rose-700 hover:bg-rose-100"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                          <span>移除</span>
+                        </button>
+                      </div>
                     ) : (
                       <button
                         type="button"

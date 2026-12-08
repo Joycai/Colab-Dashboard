@@ -66,6 +66,10 @@ interface ConsoleContextValue {
     guideTarget?: DeploymentGuideTarget | null,
   ) => void;
   cancelInstanceCreation: (sessionName: string) => Promise<void>;
+  retryInstanceCreation: (
+    failedInstance: ColabInstance,
+    options?: { disableHighMem?: boolean },
+  ) => Promise<void>;
   openBilling: () => Promise<void>;
   notify: (notice: ConsoleNotice) => void;
   clearNotice: () => void;
@@ -311,6 +315,67 @@ export function ConsoleProvider({ children }: { children: React.ReactNode }) {
     [notify, refreshInstances],
   );
 
+  const retryInstanceCreation = useCallback(
+    async (
+      failedInstance: ColabInstance,
+      options?: { disableHighMem?: boolean },
+    ) => {
+      const nextHighMem = options?.disableHighMem
+        ? false
+        : failedInstance.highMem;
+      const matchedPreset = failedInstance.presetId
+        ? presets.find((p) => p.id === failedInstance.presetId) ?? null
+        : null;
+
+      const payload = matchedPreset
+        ? {
+            presetId: matchedPreset.id,
+            sessionName: failedInstance.sessionName,
+            ...(failedInstance.acceleratorType === 'gpu' &&
+            failedInstance.acceleratorModel
+              ? { acceleratorModel: failedInstance.acceleratorModel }
+              : {}),
+            highMem: nextHighMem,
+            async: true,
+          }
+        : {
+            sessionName: failedInstance.sessionName,
+            acceleratorType: failedInstance.acceleratorType,
+            acceleratorModel:
+              failedInstance.acceleratorType === 'cpu'
+                ? null
+                : failedInstance.acceleratorModel,
+            highMem: nextHighMem,
+            async: true,
+          };
+
+      const created = await apiRequest<ColabInstance>('/api/instances', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+
+      const guideTarget =
+        matchedPreset?.deployment
+          ? {
+              preset: matchedPreset,
+              sessionName: created.sessionName,
+              gpuModel:
+                created.acceleratorModel ??
+                failedInstance.acceleratorModel ??
+                undefined,
+              highMem: created.highMem,
+            }
+          : null;
+
+      registerAsyncCreation(created, guideTarget);
+      notify({
+        type: 'success',
+        message: `已重新提交实例 '${created.sessionName}' 的后台创建任务${options?.disableHighMem ? '（已关闭 High-RAM）' : ''}。`,
+      });
+    },
+    [notify, presets, registerAsyncCreation],
+  );
+
   const refreshPresets = useCallback(async () => {
     setPresetsLoading(true);
     try {
@@ -476,6 +541,7 @@ export function ConsoleProvider({ children }: { children: React.ReactNode }) {
       afterInstanceMutation,
       registerAsyncCreation,
       cancelInstanceCreation,
+      retryInstanceCreation,
       openBilling,
       notify,
       clearNotice,
@@ -523,6 +589,7 @@ export function ConsoleProvider({ children }: { children: React.ReactNode }) {
       afterInstanceMutation,
       registerAsyncCreation,
       cancelInstanceCreation,
+      retryInstanceCreation,
       openBilling,
       notify,
       clearNotice,

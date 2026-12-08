@@ -22,6 +22,7 @@ interface CreationTaskRecord {
   startedAtMs: number;
   message: string;
   error?: string;
+  rawDetails?: string;
   finishedAtMs?: number;
   processExitedOkAtMs?: number;
   cancelled: boolean;
@@ -121,27 +122,74 @@ function formatHardwareSummary(input: CreateInstanceInput): string {
   return input.highMem ? `${base} · High-RAM` : base;
 }
 
-function extractLastMeaningfulLine(text: string): string | null {
+function extractLastMeaningfulLine(
+  text: string,
+  options: { ignoreCreatingBanner?: boolean } = {},
+): string | null {
   const lines = redactSensitiveText(text)
     .split(/\r?\n/)
     .map((line) => line.trim())
-    .filter((line) => line.length > 0);
+    .filter((line) => {
+      if (line.length === 0) return false;
+      if (
+        options.ignoreCreatingBanner &&
+        /^\[colab\]\s+Creating session\b/i.test(line)
+      ) {
+        return false;
+      }
+      return true;
+    });
   if (lines.length === 0) return null;
   const last = lines[lines.length - 1];
-  return last.length > 160 ? `${last.slice(0, 157)}...` : last;
+  return last.length > 180 ? `${last.slice(0, 177)}...` : last;
 }
 
-function classifyCreateFailure(
-  combined: string,
-  timedOut: boolean,
-  timeoutMs: number,
-): string {
+function formatRawCliDetails(stdout: string, stderr: string): string | undefined {
+  const cleanStderr = redactSensitiveText(stderr).trim();
+  const cleanStdout = redactSensitiveText(stdout).trim();
+  const parts: string[] = [];
+  if (cleanStderr) parts.push(`[stderr]\n${cleanStderr}`);
+  if (cleanStdout) parts.push(`[stdout]\n${cleanStdout}`);
+  return parts.length > 0 ? parts.join('\n\n') : undefined;
+}
+
+export function classifyCreateFailure(params: {
+  stdout: string;
+  stderr: string;
+  timedOut: boolean;
+  timeoutMs: number;
+  input: CreateInstanceInput;
+}): string {
+  const { stdout, stderr, timedOut, timeoutMs, input } = params;
+  const combined = `${stdout}\n${stderr}`;
+  const hw = formatHardwareSummary(input);
+
   if (timedOut) {
     return `创建实例超时（已等待 ${Math.round(timeoutMs / 1000)} 秒），Colab 后端暂未分配到可用算力。`;
   }
   if (isUnauthenticatedOutput(combined) || isExpiredAuthOutput(combined)) {
     return '当前未登录或凭据已过期，无法创建实例。';
   }
+
+  const httpMatch = combined.match(
+    /backend returned http\s*(502|503|504)|service unavailable/i,
+  );
+  if (httpMatch) {
+    const code = httpMatch[1] ?? '503';
+    if (input.highMem) {
+      return `Colab 后端返回 HTTP ${code}（${hw} 当前无可用资源或暂不支持该 High-RAM 规格），建议点击「去 High-RAM 重试」或切换其他显卡。`;
+    }
+    return `Colab 后端返回 HTTP ${code}（${hw} 当前算力紧张，CLI 自动重试后仍未分配到资源），建议稍后重试或切换其他显卡。`;
+  }
+
+  if (/allocation request for .* timed out|readtimeout/i.test(combined)) {
+    return `Colab 分配请求超时（${hw}），请先刷新实例确认服务端是否已分配成功，或稍后重试。`;
+  }
+
+  if (/backend rejected accelerator/i.test(combined)) {
+    return `Colab 后端拒绝了加速器 ${hw}（当前账号套餐或配额暂不支持该显卡），请切换其他显卡或 CPU。`;
+  }
+
   if (
     /precondition failed|too many active sessions|quota|entitlement/i.test(
       combined,
@@ -149,7 +197,12 @@ function classifyCreateFailure(
   ) {
     return '创建实例被 Colab 后端拒绝（配额、套餐权限或并发会话数上限）。';
   }
-  const summaryLine = extractLastMeaningfulLine(combined);
+
+  const stderrLine = extractLastMeaningfulLine(stderr);
+  const stdoutLine = extractLastMeaningfulLine(stdout, {
+    ignoreCreatingBanner: true,
+  });
+  const summaryLine = stderrLine ?? stdoutLine;
   return summaryLine ? `创建 Colab 实例失败：${summaryLine}` : '创建 Colab 实例失败';
 }
 
@@ -168,6 +221,7 @@ function toColabInstance(task: CreationTaskRecord): ColabInstance {
         : task.input.acceleratorType.toUpperCase(),
     creationStartedAt: task.startedAt,
     creationMessage: task.message,
+    ...(task.rawDetails ? { rawDetails: task.rawDetails } : {}),
     ...(task.error ? { creationError: task.error } : {}),
     ...(task.presetId ? { presetId: task.presetId } : {}),
   };
@@ -282,6 +336,8 @@ export function startAsyncInstanceCreation(options: {
       TERM: 'dumb',
       COLUMNS: '120',
       PYTHONUNBUFFERED: '1',
+      COLAB_CLI_REQUEST_TIMEOUT:
+        process.env.COLAB_CLI_REQUEST_TIMEOUT ?? '180',
     },
   });
   task.child = child;
@@ -296,6 +352,7 @@ export function startAsyncInstanceCreation(options: {
     chunk: Buffer,
     chunks: Buffer[],
     currentBytes: number,
+    isStderr: boolean,
   ): number => {
     let nextBytes = currentBytes;
     if (nextBytes < MAX_CAPTURE_BYTES) {
@@ -305,7 +362,9 @@ export function startAsyncInstanceCreation(options: {
       chunks.push(slice);
       nextBytes += slice.length;
     }
-    const line = extractLastMeaningfulLine(chunk.toString('utf8'));
+    const line = extractLastMeaningfulLine(chunk.toString('utf8'), {
+      ignoreCreatingBanner: !isStderr,
+    });
     if (line && !task.cancelled && task.status === 'provisioning') {
       task.message = line;
     }
@@ -313,11 +372,11 @@ export function startAsyncInstanceCreation(options: {
   };
 
   child.stdout?.on('data', (chunk: Buffer) => {
-    stdoutBytes = appendChunk(chunk, stdoutChunks, stdoutBytes);
+    stdoutBytes = appendChunk(chunk, stdoutChunks, stdoutBytes, false);
   });
 
   child.stderr?.on('data', (chunk: Buffer) => {
-    stderrBytes = appendChunk(chunk, stderrChunks, stderrBytes);
+    stderrBytes = appendChunk(chunk, stderrChunks, stderrBytes, true);
   });
 
   task.timeoutHandle = setTimeout(() => {
@@ -372,11 +431,17 @@ export function startAsyncInstanceCreation(options: {
 
     const stdout = Buffer.concat(stdoutChunks).toString('utf8');
     const stderr = Buffer.concat(stderrChunks).toString('utf8');
-    const combined = `${stderr}\n${stdout}`;
 
     task.status = 'failed';
     task.finishedAtMs = Date.now();
-    task.error = classifyCreateFailure(combined, timedOut, timeoutMs);
+    task.rawDetails = formatRawCliDetails(stdout, stderr);
+    task.error = classifyCreateFailure({
+      stdout,
+      stderr,
+      timedOut,
+      timeoutMs,
+      input: task.input,
+    });
     task.message = '创建失败';
   });
 

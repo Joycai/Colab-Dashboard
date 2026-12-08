@@ -46,6 +46,7 @@ export function InstancesView() {
     openLaunchModal,
     openStopModal,
     cancelInstanceCreation,
+    retryInstanceCreation,
     notify,
   } = useConsole();
 
@@ -54,6 +55,9 @@ export function InstancesView() {
     null,
   );
   const [cancellingNames, setCancellingNames] = useState<Set<string>>(
+    () => new Set(),
+  );
+  const [retryingNames, setRetryingNames] = useState<Set<string>>(
     () => new Set(),
   );
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
@@ -132,6 +136,32 @@ export function InstancesView() {
       setCancellingNames((prev) => {
         const next = new Set(prev);
         next.delete(sessionName);
+        return next;
+      });
+    }
+  };
+
+  const handleRetryCreation = async (
+    inst: ColabInstance,
+    options?: { disableHighMem?: boolean },
+  ) => {
+    setRetryingNames((prev) => {
+      const next = new Set(prev);
+      next.add(inst.sessionName);
+      return next;
+    });
+    try {
+      await retryInstanceCreation(inst, options);
+    } catch (err) {
+      notify({
+        type: 'error',
+        message:
+          err instanceof ApiClientError ? err.message : '重新创建实例失败',
+      });
+    } finally {
+      setRetryingNames((prev) => {
+        const next = new Set(prev);
+        next.delete(inst.sessionName);
         return next;
       });
     }
@@ -271,6 +301,7 @@ export function InstancesView() {
                   const isProvisioning = inst.status === 'provisioning';
                   const isFailed = inst.status === 'failed';
                   const isCancelling = cancellingNames.has(inst.sessionName);
+                  const isRetrying = retryingNames.has(inst.sessionName);
                   const elapsedSec = inst.creationStartedAt
                     ? Math.max(
                         0,
@@ -381,17 +412,57 @@ export function InstancesView() {
                               <span>{isCancelling ? '取消中…' : '取消创建'}</span>
                             </button>
                           ) : isFailed ? (
-                            <button
-                              type="button"
-                              disabled={isCancelling}
-                              onClick={() =>
-                                void handleCancelCreation(inst.sessionName)
-                              }
-                              className="btn-press inline-flex items-center gap-1 whitespace-nowrap rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-xs font-medium text-rose-700 hover:bg-rose-100 disabled:opacity-50"
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                              <span>{isCancelling ? '移除中…' : '移除'}</span>
-                            </button>
+                            <>
+                              {inst.highMem && (
+                                <button
+                                  type="button"
+                                  disabled={isRetrying || isCancelling}
+                                  onClick={() =>
+                                    void handleRetryCreation(inst, {
+                                      disableHighMem: true,
+                                    })
+                                  }
+                                  className="btn-press inline-flex items-center gap-1 whitespace-nowrap rounded-lg border border-sky-200 bg-sky-50 px-2.5 py-1 text-xs font-medium text-sky-800 hover:bg-sky-100 disabled:opacity-50"
+                                >
+                                  <RefreshCw
+                                    className={`h-3.5 w-3.5 ${isRetrying ? 'animate-spin' : ''}`}
+                                  />
+                                  <span>去 High-RAM 重试</span>
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                disabled={isRetrying || isCancelling}
+                                onClick={() => void handleRetryCreation(inst)}
+                                className="btn-press inline-flex items-center gap-1 whitespace-nowrap rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                              >
+                                <RefreshCw
+                                  className={`h-3.5 w-3.5 ${isRetrying ? 'animate-spin' : ''}`}
+                                />
+                                <span>重试</span>
+                              </button>
+                              {inst.rawDetails && (
+                                <button
+                                  type="button"
+                                  onClick={() => setDetailInstance(inst)}
+                                  className="btn-press inline-flex items-center gap-1 whitespace-nowrap rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                                >
+                                  <Eye className="h-3.5 w-3.5" />
+                                  <span>日志</span>
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                disabled={isCancelling || isRetrying}
+                                onClick={() =>
+                                  void handleCancelCreation(inst.sessionName)
+                                }
+                                className="btn-press inline-flex items-center gap-1 whitespace-nowrap rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-xs font-medium text-rose-700 hover:bg-rose-100 disabled:opacity-50"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                                <span>{isCancelling ? '移除中…' : '移除'}</span>
+                              </button>
+                            </>
                           ) : (
                             <>
                               <button
