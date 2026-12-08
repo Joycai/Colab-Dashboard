@@ -88,7 +88,7 @@ colab-dashboard/
 │       │   └── hf-gguf-llm.ts          # Hugging Face GGUF LLM 多显卡量化、llama-server 脚本与 OpenAI 示例
 │       ├── studio/
 │       │   ├── registry.ts             # 多模态工作台与模型插件注册表（video / image）
-│       │   └── models/minimax-h3.ts    # MiniMax-H3 参数预设与 ComfyUI V3 工作流构建
+│       │   └── models/minimax-h3.ts    # MiniMax-H3 参数预设（含自定义分辨率与 Turbo LoRA 768p 推荐/偏离提示）与 ComfyUI V3 工作流构建
 │       └── schemas/
 │           ├── common.ts               # 通用加速器/会话校验 schema
 │           ├── cli.ts                  # CLI 状态与配置 schema

@@ -44,6 +44,93 @@ export const MINIMAX_H3_ASPECT_PRESETS: readonly MiniMaxH3AspectPreset[] = [
   },
 ] as const;
 
+export interface MiniMaxH3LoraResolutionHint {
+  loraLabel: string;
+  trainedResolution: string | null;
+  pixelBudget: number | null;
+  presets: readonly MiniMaxH3AspectPreset[];
+  note: string;
+}
+
+export const MINIMAX_H3_768P_PRESETS: readonly MiniMaxH3AspectPreset[] = [
+  {
+    id: '768p-16:9',
+    label: '16:9 768p (1344×768)',
+    width: 1344,
+    height: 768,
+    note: 'FL2VA 4-Step LoRA 训练分辨率',
+  },
+  {
+    id: '768p-9:16',
+    label: '9:16 768p (768×1344)',
+    width: 768,
+    height: 1344,
+    note: '竖屏 768p 等像素预算',
+  },
+  {
+    id: '768p-1:1',
+    label: '1:1 768p 等像素 (1024×1024)',
+    width: 1024,
+    height: 1024,
+    note: '方形，与 1344×768 像素预算一致',
+  },
+] as const;
+
+/**
+ * Returns Turbo LoRA resolution guidance for the active video mode and turbo tier,
+ * or null when running base 30-step without a Turbo LoRA.
+ */
+export function getMiniMaxH3LoraResolutionHint(
+  mode: MiniMaxH3StudioMode,
+  turboMode: MiniMaxH3TurboMode,
+): MiniMaxH3LoraResolutionHint | null {
+  if (turboMode === 'base-30step') {
+    return null;
+  }
+
+  if (mode === 'ref2va') {
+    return {
+      loraLabel: 'Ref2VA 4-Step Turbo LoRA v0.1',
+      trainedResolution: null,
+      pixelBudget: null,
+      presets: [],
+      note: '官方未标注训练分辨率，建议沿用通用预设（896×512 / 1280×704）',
+    };
+  }
+
+  if (turboMode === 'turbo-4step') {
+    return {
+      loraLabel: 'FL2VA 4-Step Turbo LoRA (768p)',
+      trainedResolution: '768p',
+      pixelBudget: 1344 * 768,
+      presets: MINIMAX_H3_768P_PRESETS,
+      note: '按 768p 像素预算蒸馏，偏离过大可能出现画质下降或形变',
+    };
+  }
+
+  return {
+    loraLabel: 'FL2VA 8-Step Turbo LoRA v1.0',
+    trainedResolution: null,
+    pixelBudget: null,
+    presets: [],
+    note: '官方未标注训练分辨率，建议沿用通用预设（896×512 / 1280×704）',
+  };
+}
+
+/**
+ * Checks whether the pixel count of (width × height) deviates from the LoRA
+ * training pixel budget beyond the given relative tolerance.
+ */
+export function isFarFromPixelBudget(
+  width: number,
+  height: number,
+  budget: number,
+  tolerance = 0.25,
+): boolean {
+  if (budget <= 0) return false;
+  return Math.abs(width * height - budget) / budget > tolerance;
+}
+
 export interface MiniMaxH3DurationPreset {
   length: number;
   label: string;

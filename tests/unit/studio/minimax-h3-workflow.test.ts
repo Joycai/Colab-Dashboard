@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildMiniMaxH3ComfyWorkflow,
+  getMiniMaxH3LoraResolutionHint,
+  isFarFromPixelBudget,
   resolveMiniMaxH3WeightSelection,
   snapToMiniMaxFrameGrid,
   snapToMultipleOf32,
@@ -201,5 +203,42 @@ describe('Studio registry & MiniMax-H3 workflow builder', () => {
     expect(
       workflowNoAudio['10'].inputs['ref_video_audios.ref_video_audio_0'],
     ).toBeUndefined();
+  });
+
+  it('returns LoRA resolution hints per mode/turbo', () => {
+    expect(getMiniMaxH3LoraResolutionHint('ref2va', 'base-30step')).toBeNull();
+    expect(getMiniMaxH3LoraResolutionHint('fl2va', 'base-30step')).toBeNull();
+    expect(getMiniMaxH3LoraResolutionHint('t2va', 'base-30step')).toBeNull();
+
+    const fl2va4Step = getMiniMaxH3LoraResolutionHint('fl2va', 'turbo-4step');
+    expect(fl2va4Step).not.toBeNull();
+    expect(fl2va4Step?.trainedResolution).toBe('768p');
+    expect(fl2va4Step?.pixelBudget).toBe(1344 * 768);
+    expect(fl2va4Step?.presets).toHaveLength(3);
+    for (const preset of fl2va4Step?.presets ?? []) {
+      expect(preset.width % 32).toBe(0);
+      expect(preset.height % 32).toBe(0);
+      expect(preset.width).toBeGreaterThanOrEqual(256);
+      expect(preset.width).toBeLessThanOrEqual(1920);
+      expect(preset.height).toBeGreaterThanOrEqual(256);
+      expect(preset.height).toBeLessThanOrEqual(1920);
+    }
+
+    const t2va4Step = getMiniMaxH3LoraResolutionHint('t2va', 'turbo-4step');
+    expect(t2va4Step).toEqual(fl2va4Step);
+
+    const ref2va4Step = getMiniMaxH3LoraResolutionHint('ref2va', 'turbo-4step');
+    expect(ref2va4Step?.trainedResolution).toBeNull();
+    expect(ref2va4Step?.pixelBudget).toBeNull();
+    expect(ref2va4Step?.presets).toEqual([]);
+
+    const fl2va8Step = getMiniMaxH3LoraResolutionHint('fl2va', 'turbo-8step');
+    expect(fl2va8Step?.trainedResolution).toBeNull();
+    expect(fl2va8Step?.pixelBudget).toBeNull();
+    expect(fl2va8Step?.presets).toEqual([]);
+
+    expect(isFarFromPixelBudget(896, 512, 1344 * 768)).toBe(true);
+    expect(isFarFromPixelBudget(1344, 768, 1344 * 768)).toBe(false);
+    expect(isFarFromPixelBudget(1024, 1024, 1344 * 768)).toBe(false);
   });
 });
