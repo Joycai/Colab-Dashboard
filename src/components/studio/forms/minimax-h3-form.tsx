@@ -1,7 +1,8 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
+  AlertTriangle,
   ChevronDown,
   Crop,
   Film,
@@ -24,8 +25,11 @@ import type {
   PublicStudioJob,
 } from '@/lib/schemas/studio';
 import {
+  getMiniMaxH3LoraResolutionHint,
+  isFarFromPixelBudget,
   MINIMAX_H3_ASPECT_PRESETS,
   MINIMAX_H3_DURATION_PRESETS,
+  snapToMultipleOf32,
 } from '@/lib/studio/models/minimax-h3';
 import { useConsole } from '@/components/console-provider';
 import { ImageCropperModal } from '@/components/studio/image-cropper-modal';
@@ -72,6 +76,18 @@ export function createDefaultMiniMaxH3Draft(): MiniMaxH3FormDraft {
   };
 }
 
+function formatAspectRatio(width: number, height: number): string {
+  let a = Math.abs(Math.round(width));
+  let b = Math.abs(Math.round(height));
+  if (a === 0 || b === 0) return '—';
+  while (b !== 0) {
+    const t = b;
+    b = a % b;
+    a = t;
+  }
+  return `${Math.round(width) / a}:${Math.round(height) / a}`;
+}
+
 interface MiniMaxH3FormProps {
   draft: MiniMaxH3FormDraft;
   onChange: (next: MiniMaxH3FormDraft) => void;
@@ -98,6 +114,53 @@ export function MiniMaxH3Form({
   const [uploadingSlot, setUploadingSlot] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [customSizeOpen, setCustomSizeOpen] = useState(false);
+  const [widthText, setWidthText] = useState(() => String(draft.width));
+  const [heightText, setHeightText] = useState(() => String(draft.height));
+
+  useEffect(() => {
+    setWidthText(String(draft.width));
+    setHeightText(String(draft.height));
+  }, [draft.width, draft.height]);
+
+  const loraHint = getMiniMaxH3LoraResolutionHint(draft.mode, draft.turboMode);
+  const matchesPreset =
+    MINIMAX_H3_ASPECT_PRESETS.some(
+      (preset) => preset.width === draft.width && preset.height === draft.height,
+    ) ||
+    Boolean(
+      loraHint?.presets.some(
+        (preset) => preset.width === draft.width && preset.height === draft.height,
+      ),
+    );
+  const showCustom = customSizeOpen || !matchesPreset;
+
+  const commitCustomDimensions = (rawW = widthText, rawH = heightText) => {
+    const parsedW = Number.parseInt(rawW.trim(), 10);
+    const parsedH = Number.parseInt(rawH.trim(), 10);
+    const nextWidth = Number.isFinite(parsedW)
+      ? snapToMultipleOf32(parsedW)
+      : snapToMultipleOf32(draft.width);
+    const nextHeight = Number.isFinite(parsedH)
+      ? snapToMultipleOf32(parsedH)
+      : snapToMultipleOf32(draft.height);
+    setWidthText(String(nextWidth));
+    setHeightText(String(nextHeight));
+    if (nextWidth !== draft.width || nextHeight !== draft.height) {
+      onChange({ ...draft, width: nextWidth, height: nextHeight });
+    }
+  };
+
+  const parsedCustomW = Number.parseInt(widthText.trim(), 10);
+  const parsedCustomH = Number.parseInt(heightText.trim(), 10);
+  const previewWidth =
+    showCustom && Number.isFinite(parsedCustomW)
+      ? snapToMultipleOf32(parsedCustomW)
+      : draft.width;
+  const previewHeight =
+    showCustom && Number.isFinite(parsedCustomH)
+      ? snapToMultipleOf32(parsedCustomH)
+      : draft.height;
 
   const [cropSource, setCropSource] = useState<{
     url: string;
@@ -269,12 +332,24 @@ export function MiniMaxH3Form({
       ? Number.parseInt(draft.seedText.trim(), 10)
       : undefined;
 
+    const rawW = Number.parseInt(widthText.trim(), 10);
+    const rawH = Number.parseInt(heightText.trim(), 10);
+    const width = snapToMultipleOf32(
+      showCustom && Number.isFinite(rawW) ? rawW : draft.width,
+    );
+    const height = snapToMultipleOf32(
+      showCustom && Number.isFinite(rawH) ? rawH : draft.height,
+    );
+    if (width !== draft.width || height !== draft.height) {
+      onChange({ ...draft, width, height });
+    }
+
     const params: MiniMaxH3GenerateParams = {
       modelId: 'minimax-h3',
       mode: draft.mode,
       prompt: draft.prompt.trim(),
-      width: draft.width,
-      height: draft.height,
+      width,
+      height,
       length: draft.length,
       turboMode: draft.turboMode,
       attentionMode: draft.attentionMode,
@@ -747,25 +822,28 @@ export function MiniMaxH3Form({
       </div>
 
       {/* Aspect Ratio */}
-      <div className="space-y-1.5">
+      <div className="space-y-2">
         <span className="text-xs font-semibold text-slate-800">
-          画幅与分辨率（自动对齐 32 倍数）
+          画幅与分辨率（预设 / 自定义，自动对齐 32 倍数）
         </span>
         <div className="grid grid-cols-2 gap-1.5">
           {MINIMAX_H3_ASPECT_PRESETS.map((preset) => {
             const active =
-              draft.width === preset.width && draft.height === preset.height;
+              !showCustom &&
+              draft.width === preset.width &&
+              draft.height === preset.height;
             return (
               <button
                 key={preset.id}
                 type="button"
-                onClick={() =>
+                onClick={() => {
+                  setCustomSizeOpen(false);
                   onChange({
                     ...draft,
                     width: preset.width,
                     height: preset.height,
-                  })
-                }
+                  });
+                }}
                 className={`rounded-xl border px-2.5 py-2 text-left transition-colors ${
                   active
                     ? 'border-slate-900 bg-slate-900 text-white'
@@ -783,7 +861,166 @@ export function MiniMaxH3Form({
               </button>
             );
           })}
+
+          <button
+            type="button"
+            onClick={() => setCustomSizeOpen(true)}
+            className={`rounded-xl border px-2.5 py-2 text-left transition-colors ${
+              showCustom
+                ? 'border-slate-900 bg-slate-900 text-white'
+                : 'border-slate-200 bg-slate-50/60 text-slate-700 hover:bg-slate-100'
+            }`}
+          >
+            <div className="text-[11px] font-semibold">自定义尺寸</div>
+            <div
+              className={`mt-0.5 text-[10px] ${
+                showCustom ? 'text-slate-300' : 'text-slate-500'
+              }`}
+            >
+              256–1920，自动对齐 32 倍数
+            </div>
+          </button>
         </div>
+
+        {showCustom && (
+          <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-2.5 space-y-2">
+            <div className="grid grid-cols-2 gap-2.5">
+              <div className="space-y-1">
+                <label
+                  htmlFor="studio-minimax-width"
+                  className="text-[11px] font-medium text-slate-700"
+                >
+                  宽度（px）
+                </label>
+                <input
+                  id="studio-minimax-width"
+                  type="number"
+                  min={256}
+                  max={1920}
+                  step={32}
+                  value={widthText}
+                  onChange={(e) => setWidthText(e.target.value)}
+                  onBlur={() => commitCustomDimensions()}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      commitCustomDimensions();
+                    }
+                  }}
+                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-slate-500 focus:outline-none"
+                />
+              </div>
+
+              <div className="space-y-1">
+                <label
+                  htmlFor="studio-minimax-height"
+                  className="text-[11px] font-medium text-slate-700"
+                >
+                  高度（px）
+                </label>
+                <input
+                  id="studio-minimax-height"
+                  type="number"
+                  min={256}
+                  max={1920}
+                  step={32}
+                  value={heightText}
+                  onChange={(e) => setHeightText(e.target.value)}
+                  onBlur={() => commitCustomDimensions()}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      commitCustomDimensions();
+                    }
+                  }}
+                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-slate-500 focus:outline-none"
+                />
+              </div>
+            </div>
+            <div className="text-[11px] text-slate-600">
+              {previewWidth}×{previewHeight} ·{' '}
+              {formatAspectRatio(previewWidth, previewHeight)} ·{' '}
+              {((previewWidth * previewHeight) / 1_000_000).toFixed(2)} MP
+            </div>
+          </div>
+        )}
+
+        {loraHint && (
+          <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50/70 p-2.5">
+            <div className="text-[11px] font-semibold text-slate-800">
+              Turbo LoRA 推荐：{loraHint.loraLabel}
+            </div>
+            {loraHint.presets.length > 0 && (
+              <div className="grid grid-cols-2 gap-1.5">
+                {loraHint.presets.map((preset) => {
+                  const active =
+                    !showCustom &&
+                    draft.width === preset.width &&
+                    draft.height === preset.height;
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      onClick={() => {
+                        setCustomSizeOpen(false);
+                        onChange({
+                          ...draft,
+                          width: preset.width,
+                          height: preset.height,
+                        });
+                      }}
+                      className={`rounded-xl border px-2.5 py-2 text-left transition-colors ${
+                        active
+                          ? 'border-slate-900 bg-slate-900 text-white'
+                          : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="text-[11px] font-semibold">
+                          {preset.label}
+                        </span>
+                        <span
+                          className={`shrink-0 rounded px-1 py-0.5 text-[9px] font-medium ${
+                            active
+                              ? 'bg-white/20 text-white'
+                              : 'bg-slate-100 text-slate-600'
+                          }`}
+                        >
+                          LoRA 推荐
+                        </span>
+                      </div>
+                      <div
+                        className={`mt-0.5 text-[10px] ${
+                          active ? 'text-slate-300' : 'text-slate-500'
+                        }`}
+                      >
+                        {preset.note}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+            <div className="text-[10px] text-slate-500">{loraHint.note}</div>
+            {loraHint.pixelBudget !== null &&
+              loraHint.trainedResolution !== null &&
+              isFarFromPixelBudget(
+                draft.width,
+                draft.height,
+                loraHint.pixelBudget,
+              ) && (
+                <div className="flex items-start gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-[11px] text-amber-800">
+                  <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600" />
+                  <span>
+                    当前 {draft.width}×{draft.height}（
+                    {((draft.width * draft.height) / 1_000_000).toFixed(2)} MP）偏离{' '}
+                    {loraHint.trainedResolution} 训练像素预算（约{' '}
+                    {(loraHint.pixelBudget / 1_000_000).toFixed(2)} MP），可能影响画质
+                  </span>
+                </div>
+              )}
+          </div>
+        )}
       </div>
 
       {/* Duration & Turbo Mode */}
