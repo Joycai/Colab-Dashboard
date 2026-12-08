@@ -597,10 +597,9 @@ def install_comfyui_and_nodes():
 
 def sync_weights_with_drive():
     print("==> 4/5 校验 Google Drive 权重缓存（存在则跳过下载）", flush=True)
-    env = os.environ.copy()
     if ENABLE_HF_TRANSFER:
-        env["HF_HUB_ENABLE_HF_TRANSFER"] = "1"
-        env["HF_XET_HIGH_PERFORMANCE"] = "1"
+        os.environ["HF_HUB_ENABLE_HF_TRANSFER"] = "1"
+        os.environ["HF_XET_HIGH_PERFORMANCE"] = "1"
 
     from huggingface_hub import HfApi, hf_hub_download  # type: ignore
 
@@ -624,9 +623,6 @@ def sync_weights_with_drive():
             f"[DOWNLOAD -> Drive] {entry['role']}: {entry['repo_id']}/{entry['hf_path']}",
             flush=True,
         )
-        if ENABLE_HF_TRANSFER:
-            os.environ["HF_HUB_ENABLE_HF_TRANSFER"] = "1"
-            os.environ["HF_XET_HIGH_PERFORMANCE"] = "1"
 
         try:
             downloaded_path = hf_hub_download(
@@ -817,13 +813,14 @@ export function generateMiniMaxH3Notebook(
     '# Cell 3: Idempotent Drive Weight Sync & Cache Config\n',
     'import json, os, re, shutil, subprocess\n',
     'from pathlib import Path\n',
+    `if ${config.enableHfTransfer ? 'True' : 'False'}:\n`,
+    '    os.environ["HF_HUB_ENABLE_HF_TRANSFER"] = "1"\n',
+    '    os.environ["HF_XET_HIGH_PERFORMANCE"] = "1"\n',
     'from huggingface_hub import HfApi, hf_hub_download\n',
     '\n',
     `DRIVE_MODEL_DIR = ${JSON.stringify(config.driveModelDir)}\n`,
     `ACTIVE_MODEL_DIR = ${JSON.stringify(activeModelBaseDir)}\n`,
     `DRIVE_CACHE_MODE = ${JSON.stringify(config.driveCacheMode)}\n`,
-    `if ${config.enableHfTransfer ? 'True' : 'False'}:\n`,
-    '    os.environ["HF_HUB_ENABLE_HF_TRANSFER"] = "1"\n',
     '\n',
     `MANIFEST = json.loads(${JSON.stringify(manifestJson)})\n`,
     'raw_stage_dir = Path(DRIVE_MODEL_DIR) / "_hf_stage"\n',

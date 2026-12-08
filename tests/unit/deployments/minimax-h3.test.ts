@@ -201,5 +201,17 @@ describe('MiniMax-H3 deployment module', () => {
     expect(nb).toContain(MINIMAX_H3_CHARACTER_SWAP_LORA_FILENAME);
     expect(nb).toContain('_hf_stage');
     expect(nb).not.toContain('--use-sage-attention');
+
+    // Verify hf_transfer env vars precede huggingface_hub import in both Python script and Notebook Cell 3
+    expect(py.indexOf('HF_HUB_ENABLE_HF_TRANSFER')).toBeLessThan(
+      py.indexOf('from huggingface_hub import'),
+    );
+    const parsedNb = JSON.parse(nb) as {
+      cells: Array<{ source: string[] }>;
+    };
+    const cell3Text = parsedNb.cells[2].source.join('');
+    expect(cell3Text.indexOf('HF_HUB_ENABLE_HF_TRANSFER')).toBeLessThan(
+      cell3Text.indexOf('from huggingface_hub import'),
+    );
   });
 });

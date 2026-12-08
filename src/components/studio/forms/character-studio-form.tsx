@@ -335,6 +335,13 @@ export function CharacterStudioForm({
   const addCustomLora = () => {
     const trimmed = customLoraInput.trim();
     if (!trimmed) return;
+    if (trimmed.includes('..') || trimmed.startsWith('/')) {
+      notify({
+        type: 'error',
+        message: 'LoRA 文件名不能包含 .. 或以 / 开头。',
+      });
+      return;
+    }
     if (!trimmed.toLowerCase().endsWith('.safetensors')) {
       notify({
         type: 'error',

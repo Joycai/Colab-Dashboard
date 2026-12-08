@@ -328,11 +328,9 @@ def install_comfyui():
             for item in tmp_input.iterdir():
                 shutil.move(str(item), str(comfy_path / "input" / item.name))
             shutil.rmtree(tmp_input, ignore_errors=True)
-    elif MODEL_ID in ("minimax-h3-image", "qwen-image-edit-2511"):
-        print(f"[UPDATE] 更新 ComfyUI 以确保包含原生 {MODEL_ID} 节点", flush=True)
-        run(["git", "-C", COMFY_DIR, "pull", "--ff-only"], check=False)
     else:
-        print("[SKIP] ComfyUI 仓库已存在", flush=True)
+        print(f"[UPDATE] 更新 ComfyUI 以确保包含原生 {MODEL_ID} 与视频参考节点", flush=True)
+        run(["git", "-C", COMFY_DIR, "pull", "--ff-only"], check=False)
 
     run([sys.executable, "-m", "pip", "install", "-q", "-U", "huggingface_hub", "safetensors", "accelerate", "hf_transfer"])
     req_file = comfy_path / "requirements.txt"

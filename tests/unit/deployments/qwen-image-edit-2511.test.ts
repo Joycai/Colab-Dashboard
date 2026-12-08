@@ -97,5 +97,18 @@ describe('Qwen-Image-Edit-2511 deployment module', () => {
 
     const advice = getQwenEdit2511OptimizationAdvice('L4');
     expect(advice.some((a) => a.id === 'multi-ref-method')).toBe(true);
+
+    // Verify hf_transfer env vars precede huggingface_hub import in both Python script and Notebook Cell 3
+    const pyScript = generateQwenEdit2511PythonScript(
+      'L4',
+      DEFAULT_QWEN_IMAGE_EDIT_2511_DEPLOYMENT,
+    );
+    expect(pyScript.indexOf('HF_HUB_ENABLE_HF_TRANSFER')).toBeLessThan(
+      pyScript.indexOf('from huggingface_hub import'),
+    );
+    const cell3Text = nb.cells[2].source.join('');
+    expect(cell3Text.indexOf('HF_HUB_ENABLE_HF_TRANSFER')).toBeLessThan(
+      cell3Text.indexOf('from huggingface_hub import'),
+    );
   });
 });

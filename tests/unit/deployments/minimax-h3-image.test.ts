@@ -138,5 +138,21 @@ describe('MiniMax-H3-Image deployment module', () => {
     expect(advice.find((a) => a.id === 'attention-and-safety')?.pitfall).toContain(
       'BF16',
     );
+
+    // Verify hf_transfer env vars precede huggingface_hub import in both Python script and Notebook Cell 3
+    const pyScript = generateMiniMaxH3ImagePythonScript('A100', {
+      ...DEFAULT_MINIMAX_H3_IMAGE_DEPLOYMENT,
+      enableHfTransfer: true,
+    });
+    expect(pyScript.indexOf('HF_HUB_ENABLE_HF_TRANSFER')).toBeLessThan(
+      pyScript.indexOf('from huggingface_hub import'),
+    );
+    const nbParsed = JSON.parse(rawNb) as {
+      cells: Array<{ source: string[] }>;
+    };
+    const cell3Text = nbParsed.cells[2].source.join('');
+    expect(cell3Text.indexOf('HF_HUB_ENABLE_HF_TRANSFER')).toBeLessThan(
+      cell3Text.indexOf('from huggingface_hub import'),
+    );
   });
 });
