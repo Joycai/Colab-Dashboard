@@ -1,6 +1,7 @@
 import { sessionNameSchema } from '@/lib/schemas/common';
 import { deleteInstanceRequestSchema } from '@/lib/schemas/instance';
 import { getColabAdapter } from '@/server/colab/adapter';
+import { getCreationTaskAsInstance } from '@/server/colab/creation-manager';
 import {
   errorJson,
   guardSameOrigin,
@@ -32,6 +33,13 @@ export async function GET(
     const adapter = getColabAdapter();
     const instance = await adapter.getInstanceStatus(validName.data);
     if (!instance) {
+      const taskInstance = getCreationTaskAsInstance(validName.data);
+      if (taskInstance) {
+        return okJson({
+          ...taskInstance,
+          connectUrl: null,
+        });
+      }
       return errorJson(
         'SESSION_NOT_FOUND',
         `未找到名为 '${validName.data}' 的运行中实例`,

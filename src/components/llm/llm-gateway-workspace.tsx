@@ -65,7 +65,13 @@ export function LlmGatewayWorkspace() {
   const requestedSession = searchParams.get('session');
 
   const gpuInstances = useMemo(
-    () => instances.filter((inst) => inst.acceleratorType === 'gpu'),
+    () =>
+      instances.filter(
+        (inst) =>
+          inst.acceleratorType === 'gpu' &&
+          inst.status !== 'provisioning' &&
+          inst.status !== 'failed',
+      ),
     [instances],
   );
 

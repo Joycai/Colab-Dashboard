@@ -1,5 +1,6 @@
 'use client';
 
+import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 import { Cpu, Play, RefreshCw, X } from 'lucide-react';
 import { useConsole } from '@/components/console-provider';
@@ -93,8 +94,12 @@ export function LaunchInstanceModal() {
     closeLaunchModal,
     openDeploymentGuide,
     afterInstanceMutation,
+    registerAsyncCreation,
     notify,
   } = useConsole();
+
+  const router = useRouter();
+  const pathname = usePathname();
 
   const dialogRef = useRef<HTMLDialogElement>(null);
 
@@ -215,6 +220,7 @@ export function LaunchInstanceModal() {
         mode === 'preset' && activePreset
           ? {
               presetId: activePreset.id,
+              async: true,
               ...(trimmedName ? { sessionName: trimmedName } : {}),
               ...(activePreset.deployment
                 ? {
@@ -226,6 +232,7 @@ export function LaunchInstanceModal() {
                 : {}),
             }
           : {
+              async: true,
               ...(trimmedName ? { sessionName: trimmedName } : {}),
               acceleratorType,
               acceleratorModel:
@@ -240,6 +247,28 @@ export function LaunchInstanceModal() {
 
       const launchedDeployPreset =
         mode === 'preset' && activePreset?.deployment ? activePreset : null;
+
+      if (created.status === 'provisioning') {
+        const guideTarget = launchedDeployPreset
+          ? {
+              preset: launchedDeployPreset,
+              sessionName: created.sessionName,
+              gpuModel: created.acceleratorModel ?? presetGpuOverride,
+              highMem: created.highMem,
+            }
+          : null;
+
+        registerAsyncCreation(created, guideTarget);
+        closeLaunchModal();
+        notify({
+          type: 'success',
+          message: `已提交实例 '${created.sessionName}' 的后台创建任务，可在「实例管理」查看进度或取消。`,
+        });
+        if (pathname !== '/instances') {
+          router.push('/instances');
+        }
+        return;
+      }
 
       closeLaunchModal();
       await afterInstanceMutation();

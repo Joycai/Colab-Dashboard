@@ -58,9 +58,14 @@ interface ConsoleContextValue {
   stopModalInstance: ColabInstance | null;
   refreshAll: () => Promise<void>;
   refreshUsage: () => Promise<void>;
-  refreshInstances: () => Promise<void>;
+  refreshInstances: (options?: { silent?: boolean }) => Promise<void>;
   refreshPresets: () => Promise<void>;
   afterInstanceMutation: () => Promise<void>;
+  registerAsyncCreation: (
+    instance: ColabInstance,
+    guideTarget?: DeploymentGuideTarget | null,
+  ) => void;
+  cancelInstanceCreation: (sessionName: string) => Promise<void>;
   openBilling: () => Promise<void>;
   notify: (notice: ConsoleNotice) => void;
   clearNotice: () => void;
@@ -120,6 +125,8 @@ export function ConsoleProvider({ children }: { children: React.ReactNode }) {
     useState<ColabInstance | null>(null);
 
   const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const prevProvisioningRef = useRef<Set<string>>(new Set());
+  const pendingGuidesRef = useRef<Map<string, DeploymentGuideTarget>>(new Map());
 
   const clearNotice = useCallback(() => {
     if (noticeTimerRef.current) {
@@ -172,26 +179,137 @@ export function ConsoleProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
-  const refreshInstances = useCallback(async () => {
-    setInstancesLoading(true);
-    setInstancesError(null);
-    try {
-      const list = await apiRequest<ColabInstance[]>('/api/instances');
-      setInstances(list);
-    } catch (err) {
-      setInstances([]);
-      if (err instanceof ApiClientError) {
-        setInstancesError({ code: err.code, message: err.message });
-      } else {
-        setInstancesError({
-          code: 'INTERNAL_ERROR',
-          message: '获取运行实例列表失败',
+  const openDeploymentGuide = useCallback((target: DeploymentGuideTarget) => {
+    setDeploymentGuideTarget(target);
+  }, []);
+
+  const refreshInstances = useCallback(
+    async (options?: { silent?: boolean }) => {
+      if (!options?.silent) {
+        setInstancesLoading(true);
+      }
+      setInstancesError(null);
+      try {
+        const list = await apiRequest<ColabInstance[]>('/api/instances');
+        const prevProvisioning = prevProvisioningRef.current;
+
+        const newlyReady: ColabInstance[] = [];
+        const newlyFailed: ColabInstance[] = [];
+
+        for (const name of prevProvisioning) {
+          const found = list.find((item) => item.sessionName === name);
+          if (!found) continue;
+          if (found.status === 'failed') {
+            newlyFailed.push(found);
+          } else if (found.status !== 'provisioning') {
+            newlyReady.push(found);
+          }
+        }
+
+        prevProvisioningRef.current = new Set(
+          list
+            .filter((item) => item.status === 'provisioning')
+            .map((item) => item.sessionName),
+        );
+
+        setInstances(list);
+
+        if (newlyReady.length > 0) {
+          void refreshUsage();
+          for (const ready of newlyReady) {
+            const hwLabel =
+              ready.acceleratorType === 'cpu'
+                ? 'CPU'
+                : `${ready.acceleratorType.toUpperCase()} · ${ready.acceleratorModel ?? ''}`;
+            notify({
+              type: 'success',
+              message: `实例 '${ready.sessionName}' 已就绪（${hwLabel}${ready.highMem ? ' · High-RAM' : ''}）。`,
+            });
+            const guide = pendingGuidesRef.current.get(ready.sessionName);
+            if (guide) {
+              pendingGuidesRef.current.delete(ready.sessionName);
+              openDeploymentGuide({
+                ...guide,
+                sessionName: ready.sessionName,
+                gpuModel: ready.acceleratorModel ?? guide.gpuModel,
+                highMem: ready.highMem,
+              });
+            }
+          }
+        }
+
+        for (const failed of newlyFailed) {
+          pendingGuidesRef.current.delete(failed.sessionName);
+          notify({
+            type: 'error',
+            message: `实例 '${failed.sessionName}' 创建失败：${failed.creationError ?? '请检查 Colab 配额或重试'}`,
+          });
+        }
+      } catch (err) {
+        if (!options?.silent) {
+          setInstances([]);
+          if (err instanceof ApiClientError) {
+            setInstancesError({ code: err.code, message: err.message });
+          } else {
+            setInstancesError({
+              code: 'INTERNAL_ERROR',
+              message: '获取运行实例列表失败',
+            });
+          }
+        }
+      } finally {
+        if (!options?.silent) {
+          setInstancesLoading(false);
+        }
+      }
+    },
+    [notify, openDeploymentGuide, refreshUsage],
+  );
+
+  const registerAsyncCreation = useCallback(
+    (
+      instance: ColabInstance,
+      guideTarget?: DeploymentGuideTarget | null,
+    ) => {
+      prevProvisioningRef.current.add(instance.sessionName);
+      if (guideTarget) {
+        pendingGuidesRef.current.set(instance.sessionName, {
+          ...guideTarget,
+          sessionName: instance.sessionName,
         });
       }
-    } finally {
-      setInstancesLoading(false);
-    }
-  }, []);
+      setInstances((prev) => [
+        instance,
+        ...prev.filter((item) => item.sessionName !== instance.sessionName),
+      ]);
+    },
+    [],
+  );
+
+  const cancelInstanceCreation = useCallback(
+    async (sessionName: string) => {
+      const res = await apiRequest<{
+        target: string;
+        cancelled: boolean;
+        dismissed: boolean;
+      }>(`/api/instances/${encodeURIComponent(sessionName)}/cancel`, {
+        method: 'POST',
+      });
+      prevProvisioningRef.current.delete(sessionName);
+      pendingGuidesRef.current.delete(sessionName);
+      setInstances((prev) =>
+        prev.filter((item) => item.sessionName !== sessionName),
+      );
+      await refreshInstances({ silent: true });
+      notify({
+        type: 'success',
+        message: res.dismissed
+          ? `已移除失败记录 '${sessionName}'。`
+          : `已取消实例 '${sessionName}' 的创建任务。`,
+      });
+    },
+    [notify, refreshInstances],
+  );
 
   const refreshPresets = useCallback(async () => {
     setPresetsLoading(true);
@@ -245,6 +363,29 @@ export function ConsoleProvider({ children }: { children: React.ReactNode }) {
     void refreshAll();
   }, [refreshAll]);
 
+  const hasProvisioningInstances = instances.some(
+    (item) => item.status === 'provisioning',
+  );
+
+  useEffect(() => {
+    if (
+      !hasProvisioningInstances ||
+      cliStatus?.status !== 'ready' ||
+      authStatus?.status !== 'authenticated'
+    ) {
+      return;
+    }
+    const timer = setInterval(() => {
+      void refreshInstances({ silent: true });
+    }, 2_500);
+    return () => clearInterval(timer);
+  }, [
+    authStatus?.status,
+    cliStatus?.status,
+    hasProvisioningInstances,
+    refreshInstances,
+  ]);
+
   const openBilling = useCallback(async () => {
     setBillingLoading(true);
     try {
@@ -292,10 +433,6 @@ export function ConsoleProvider({ children }: { children: React.ReactNode }) {
     setLaunchOverride(null);
   }, []);
 
-  const openDeploymentGuide = useCallback((target: DeploymentGuideTarget) => {
-    setDeploymentGuideTarget(target);
-  }, []);
-
   const closeDeploymentGuide = useCallback(() => {
     setDeploymentGuideTarget(null);
   }, []);
@@ -337,6 +474,8 @@ export function ConsoleProvider({ children }: { children: React.ReactNode }) {
       refreshInstances,
       refreshPresets,
       afterInstanceMutation,
+      registerAsyncCreation,
+      cancelInstanceCreation,
       openBilling,
       notify,
       clearNotice,
@@ -382,6 +521,8 @@ export function ConsoleProvider({ children }: { children: React.ReactNode }) {
       refreshInstances,
       refreshPresets,
       afterInstanceMutation,
+      registerAsyncCreation,
+      cancelInstanceCreation,
       openBilling,
       notify,
       clearNotice,

@@ -12,6 +12,7 @@ export const instanceStatusEnum = z.enum([
   'busy',
   'provisioning',
   'stopping',
+  'failed',
   'unknown',
 ]);
 
@@ -26,6 +27,10 @@ export const colabInstanceSchema = z.object({
   variant: z.string().nullable(),
   lastExecution: z.string().optional(),
   rawDetails: z.string().optional(),
+  creationStartedAt: z.string().optional(),
+  creationMessage: z.string().optional(),
+  creationError: z.string().optional(),
+  presetId: z.string().optional(),
 });
 
 export type ColabInstance = z.infer<typeof colabInstanceSchema>;
@@ -51,6 +56,7 @@ export const createInstanceInputSchema = z
     acceleratorType: acceleratorTypeSchema,
     acceleratorModel: z.string().trim().nullable().optional(),
     highMem: z.boolean().default(false),
+    async: z.boolean().optional(),
   })
   .superRefine((val, ctx) => {
     const model = val.acceleratorModel?.trim().toUpperCase() ?? '';
@@ -99,6 +105,7 @@ export const createInstanceFromPresetSchema = z.object({
   sessionName: optionalSessionNameSchema,
   acceleratorModel: z.string().trim().nullable().optional(),
   highMem: z.boolean().optional(),
+  async: z.boolean().optional(),
 });
 
 export const createInstanceRequestSchema = z.union([

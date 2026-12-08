@@ -9,6 +9,7 @@ import type { CliStatusResult } from '@/lib/schemas/cli';
 import type { ColabInstance, CreateInstanceInput } from '@/lib/schemas/instance';
 import type { BillingResponse, ComputeUsageResult } from '@/lib/schemas/usage';
 import { readSettings } from '@/server/config/settings-store';
+import { resetCreationManagerState } from './creation-manager';
 import { ColabAdapterError } from './errors';
 import type { ColabCliAdapter } from './real-adapter';
 
@@ -58,6 +59,7 @@ function getMockState(): MockStoreState {
 export function resetMockAdapterState(
   overrides: Partial<MockStoreState> = {},
 ): void {
+  resetCreationManagerState();
   globalForMock.__colabDashboardMockState = {
     ...createInitialMockState(),
     ...overrides,

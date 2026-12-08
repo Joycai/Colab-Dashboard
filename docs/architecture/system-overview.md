@@ -125,9 +125,10 @@ colab-dashboard/
 | `/api/auth/gcp` | `POST` | F1 | 针对指定 `sessionName` 执行 `colab auth` |
 | `/api/usage` | `GET` | F3 | 返回剩余算力积分、消耗速率及降级原文摘要 |
 | `/api/billing` | `POST` | F3 | 触发 `colab pay` 或返回 Colab 账单页面 URL |
-| `/api/instances` | `GET` | F4 | 获取当前运行中实例列表（合并 `sessions` 与 `status`） |
-| `/api/instances` | `POST` | F5 | 根据传入 `presetId`（支持覆盖 GPU 型号与 High-RAM）或受控配置参数创建实例 |
-| `/api/instances/[name]` | `GET` | F4 | 获取单个运行中实例的最新硬件详情 |
+| `/api/instances` | `GET` | F4 | 获取当前运行中实例列表（合并 `sessions`、`status` 与后台创建任务状态） |
+| `/api/instances` | `POST` | F5 | 根据传入 `presetId`（支持覆盖 GPU 型号与 High-RAM）或受控配置参数创建实例；传 `async: true` 时返回 `202` 与 `provisioning` 占位实例并转后台执行 |
+| `/api/instances/[name]` | `GET` | F4 | 获取单个运行中实例的最新硬件详情（含创建中/失败任务状态） |
+| `/api/instances/[name]/cancel` | `POST` | F5 | 取消创建中的后台任务并终止未完成的 `colab new` 子进程，或移除已失败记录 |
 | `/api/instances/[name]` | `DELETE` | F5 | 校验确认标识后销毁指定运行中实例 |
 | `/api/presets` | `GET` | F5 | 获取全部预配置实例模板（首次访问自动播种默认预设） |
 | `/api/presets` | `POST` | F5 | 新增预配置实例模板 |

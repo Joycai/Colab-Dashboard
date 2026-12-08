@@ -10,6 +10,7 @@ import type { BillingResponse, ComputeUsageResult } from '@/lib/schemas/usage';
 import { getServerEnv } from '@/server/config/env';
 import { readSettings } from '@/server/config/settings-store';
 import { ColabAdapterError } from './errors';
+import { buildColabNewArgs } from './creation-manager';
 import { runColabCommand } from './exec';
 import { locateColabBinary } from './locator';
 import {
@@ -53,31 +54,35 @@ const INSTALL_COMMANDS = {
 
 const BILLING_SIGNUP_URL = 'https://colab.research.google.com/signup';
 
+export async function resolveReadyColabBinary(): Promise<{
+  binaryPath: string;
+  source: 'custom' | 'env' | 'path' | 'fallback';
+  customCliPath: string | null;
+}> {
+  const envCfg = getServerEnv();
+  const settings = await readSettings();
+  const located = await locateColabBinary({
+    customCliPath: settings.customCliPath,
+    envCliPath: envCfg.colabCliPath,
+  });
+
+  if (!located.found || !located.binaryPath || !located.source) {
+    throw new ColabAdapterError(
+      'CLI_NOT_FOUND',
+      located.error ?? '未找到可用的 colab CLI 可执行文件',
+    );
+  }
+
+  return {
+    binaryPath: located.binaryPath,
+    source: located.source,
+    customCliPath: settings.customCliPath,
+  };
+}
+
 export class RealColabCliAdapter implements ColabCliAdapter {
-  private async resolveReadyBinary(): Promise<{
-    binaryPath: string;
-    source: 'custom' | 'env' | 'path' | 'fallback';
-    customCliPath: string | null;
-  }> {
-    const envCfg = getServerEnv();
-    const settings = await readSettings();
-    const located = await locateColabBinary({
-      customCliPath: settings.customCliPath,
-      envCliPath: envCfg.colabCliPath,
-    });
-
-    if (!located.found || !located.binaryPath || !located.source) {
-      throw new ColabAdapterError(
-        'CLI_NOT_FOUND',
-        located.error ?? '未找到可用的 colab CLI 可执行文件',
-      );
-    }
-
-    return {
-      binaryPath: located.binaryPath,
-      source: located.source,
-      customCliPath: settings.customCliPath,
-    };
+  private async resolveReadyBinary() {
+    return resolveReadyColabBinary();
   }
 
   async getCliStatus(): Promise<CliStatusResult> {
@@ -443,19 +448,7 @@ export class RealColabCliAdapter implements ColabCliAdapter {
 
   async createInstance(input: CreateInstanceInput): Promise<ColabInstance> {
     const { binaryPath } = await this.resolveReadyBinary();
-    const args = ['new'];
-
-    if (input.sessionName) {
-      args.push('-s', input.sessionName);
-    }
-    if (input.acceleratorType === 'gpu' && input.acceleratorModel) {
-      args.push('--gpu', input.acceleratorModel.toUpperCase());
-    } else if (input.acceleratorType === 'tpu' && input.acceleratorModel) {
-      args.push('--tpu', input.acceleratorModel.toUpperCase());
-    }
-    if (input.highMem) {
-      args.push('--high-mem');
-    }
+    const args = buildColabNewArgs(input);
 
     const res = await runColabCommand(binaryPath, args, { timeoutMs: 90_000 });
     const combined = `${res.stderr}\n${res.stdout}`;

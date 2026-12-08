@@ -30,10 +30,11 @@ export function Sidebar() {
   } = useConsole();
 
   const isMock = cliStatus?.mode === 'mock';
+  const visibleInstances = instances.filter((i) => i.status !== 'failed');
   const activeCount: number | null =
     authStatus?.status === 'authenticated'
-      ? instances.length > 0
-        ? instances.length
+      ? visibleInstances.length > 0
+        ? visibleInstances.length
         : (usage?.activeAssignments ?? 0)
       : null;
 

@@ -7,6 +7,13 @@ import {
 import { isSingleShapeModel } from '@/lib/schemas/preset';
 import { getColabAdapter } from '@/server/colab/adapter';
 import {
+  reconcileAndMergeCreationTasks,
+  startAsyncInstanceCreation,
+} from '@/server/colab/creation-manager';
+import { ColabAdapterError } from '@/server/colab/errors';
+import { resolveReadyColabBinary } from '@/server/colab/real-adapter';
+import { getServerEnv } from '@/server/config/env';
+import {
   errorJson,
   guardSameOrigin,
   handleAdapterError,
@@ -27,8 +34,8 @@ function buildDefaultSessionName(prefix?: string): string {
 
 export async function GET() {
   try {
-    const instances = await getColabAdapter().listInstances();
-    return okJson(instances);
+    const liveInstances = await getColabAdapter().listInstances();
+    return okJson(reconcileAndMergeCreationTasks(liveInstances));
   } catch (err) {
     return handleAdapterError(err);
   }
@@ -52,9 +59,11 @@ export async function POST(request: Request) {
     }
 
     let resolvedInput: CreateInstanceInput;
+    let presetId: string | undefined;
     const payload = validated.data;
 
     if ('presetId' in payload) {
+      presetId = payload.presetId;
       const preset = await getPresetById(payload.presetId);
       if (!preset) {
         return errorJson(
@@ -119,6 +128,36 @@ export async function POST(request: Request) {
         acceleratorModel: payload.acceleratorModel ?? undefined,
         highMem: payload.highMem,
       };
+    }
+
+    if (payload.async === true) {
+      const { cliMode } = getServerEnv();
+      const adapter = getColabAdapter();
+
+      if (cliMode === 'mock') {
+        const auth = await adapter.getAuthStatus();
+        if (auth.status !== 'authenticated') {
+          throw new ColabAdapterError('UNAUTHENTICATED', 'Mock 模式当前未登录。');
+        }
+        const provisioning = startAsyncInstanceCreation({
+          mode: 'mock',
+          input: resolvedInput,
+          presetId,
+          onMockComplete: async (inp) => {
+            await adapter.createInstance(inp);
+          },
+        });
+        return okJson(provisioning, 202);
+      }
+
+      const { binaryPath } = await resolveReadyColabBinary();
+      const provisioning = startAsyncInstanceCreation({
+        mode: 'real',
+        input: resolvedInput,
+        presetId,
+        binaryPath,
+      });
+      return okJson(provisioning, 202);
     }
 
     const created = await getColabAdapter().createInstance(resolvedInput);

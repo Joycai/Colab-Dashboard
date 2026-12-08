@@ -1,8 +1,9 @@
 'use client';
 
 import Link from 'next/link';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
+  AlertTriangle,
   Check,
   Copy,
   Eye,
@@ -14,6 +15,7 @@ import {
   ShieldCheck,
   Terminal,
   Trash2,
+  XCircle,
 } from 'lucide-react';
 import { useConsole } from '@/components/console-provider';
 import { InstanceDetailModal } from '@/components/instances/instance-detail-modal';
@@ -43,6 +45,7 @@ export function InstancesView() {
     openLoginModal,
     openLaunchModal,
     openStopModal,
+    cancelInstanceCreation,
     notify,
   } = useConsole();
 
@@ -50,6 +53,18 @@ export function InstancesView() {
   const [detailInstance, setDetailInstance] = useState<ColabInstance | null>(
     null,
   );
+  const [cancellingNames, setCancellingNames] = useState<Set<string>>(
+    () => new Set(),
+  );
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+
+  const hasProvisioning = instances.some((i) => i.status === 'provisioning');
+  useEffect(() => {
+    if (!hasProvisioning) return;
+    setNowMs(Date.now());
+    const timer = setInterval(() => setNowMs(Date.now()), 1_000);
+    return () => clearInterval(timer);
+  }, [hasProvisioning]);
 
   const [gcpSessionInput, setGcpSessionInput] = useState('');
   const [gcpSubmitting, setGcpSubmitting] = useState(false);
@@ -97,6 +112,29 @@ export function InstancesView() {
     await navigator.clipboard.writeText(cmd).catch(() => undefined);
     setCopiedCmd(true);
     setTimeout(() => setCopiedCmd(false), 1500);
+  };
+
+  const handleCancelCreation = async (sessionName: string) => {
+    setCancellingNames((prev) => {
+      const next = new Set(prev);
+      next.add(sessionName);
+      return next;
+    });
+    try {
+      await cancelInstanceCreation(sessionName);
+    } catch (err) {
+      notify({
+        type: 'error',
+        message:
+          err instanceof ApiClientError ? err.message : '取消创建任务失败',
+      });
+    } finally {
+      setCancellingNames((prev) => {
+        const next = new Set(prev);
+        next.delete(sessionName);
+        return next;
+      });
+    }
   };
 
   return (
@@ -229,90 +267,168 @@ export function InstancesView() {
                   </td>
                 </tr>
               ) : (
-                filteredInstances.map((inst) => (
-                  <tr
-                    key={`${inst.sessionName}-${inst.endpoint}`}
-                    className="hover:bg-slate-50/70"
-                  >
-                    <td className="px-5 py-3.5">
-                      <div className="font-mono font-semibold text-slate-900">
-                        {inst.sessionName === '?'
-                          ? '未命名会话（服务端）'
-                          : inst.sessionName}
-                      </div>
-                      <div className="mt-0.5 font-mono text-[11px] text-slate-500">
-                        {inst.endpoint}
-                      </div>
-                    </td>
+                filteredInstances.map((inst) => {
+                  const isProvisioning = inst.status === 'provisioning';
+                  const isFailed = inst.status === 'failed';
+                  const isCancelling = cancellingNames.has(inst.sessionName);
+                  const elapsedSec = inst.creationStartedAt
+                    ? Math.max(
+                        0,
+                        Math.floor(
+                          (nowMs - new Date(inst.creationStartedAt).getTime()) /
+                            1000,
+                        ),
+                      )
+                    : null;
 
-                    <td className="px-4 py-3.5">
-                      <span
-                        className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 font-mono text-[11px] font-medium uppercase ${
-                          inst.status === 'busy'
-                            ? 'bg-amber-100 text-amber-800'
-                            : 'bg-emerald-50 text-emerald-700'
-                        }`}
-                      >
-                        <span
-                          className={`h-1.5 w-1.5 rounded-full ${
-                            inst.status === 'busy'
-                              ? 'bg-amber-500'
-                              : 'bg-emerald-500'
-                          }`}
-                        />
-                        {inst.status}
-                      </span>
-                    </td>
+                  return (
+                    <tr
+                      key={`${inst.sessionName}-${inst.endpoint}`}
+                      className={
+                        isProvisioning
+                          ? 'bg-sky-50/40 hover:bg-sky-50/70'
+                          : isFailed
+                            ? 'bg-rose-50/40 hover:bg-rose-50/70'
+                            : 'hover:bg-slate-50/70'
+                      }
+                    >
+                      <td className="px-5 py-3.5">
+                        <div className="font-mono font-semibold text-slate-900">
+                          {inst.sessionName === '?'
+                            ? '未命名会话（服务端）'
+                            : inst.sessionName}
+                        </div>
+                        {isProvisioning ? (
+                          <div className="mt-0.5 text-[11px] text-sky-700">
+                            {elapsedSec !== null ? `已等待 ${elapsedSec}s · ` : ''}
+                            {inst.creationMessage ?? '正在向 Colab 申请 VM 实例…'}
+                          </div>
+                        ) : isFailed ? (
+                          <div className="mt-0.5 text-[11px] text-rose-600">
+                            {inst.creationError ?? '创建失败，请移除后重试'}
+                          </div>
+                        ) : (
+                          <div className="mt-0.5 font-mono text-[11px] text-slate-500">
+                            {inst.endpoint}
+                          </div>
+                        )}
+                      </td>
 
-                    <td className="px-4 py-3.5">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="rounded bg-slate-900 px-2 py-0.5 font-mono text-[11px] font-medium text-white">
-                          {formatHardwareLabel(inst)}
-                        </span>
-                        {inst.highMem && (
-                          <span className="rounded border border-indigo-200 bg-indigo-50 px-1.5 py-0.5 text-[11px] font-medium text-indigo-700">
-                            High-RAM
+                      <td className="px-4 py-3.5">
+                        {isProvisioning ? (
+                          <span className="inline-flex items-center gap-1.5 rounded-full bg-sky-100 px-2.5 py-0.5 text-[11px] font-medium text-sky-800">
+                            <RefreshCw className="h-3 w-3 animate-spin" />
+                            <span>正在创建</span>
+                          </span>
+                        ) : isFailed ? (
+                          <span className="inline-flex items-center gap-1.5 rounded-full bg-rose-100 px-2.5 py-0.5 text-[11px] font-medium text-rose-800">
+                            <AlertTriangle className="h-3 w-3" />
+                            <span>创建失败</span>
+                          </span>
+                        ) : (
+                          <span
+                            className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 font-mono text-[11px] font-medium uppercase ${
+                              inst.status === 'busy'
+                                ? 'bg-amber-100 text-amber-800'
+                                : 'bg-emerald-50 text-emerald-700'
+                            }`}
+                          >
+                            <span
+                              className={`h-1.5 w-1.5 rounded-full ${
+                                inst.status === 'busy'
+                                  ? 'bg-amber-500'
+                                  : 'bg-emerald-500'
+                              }`}
+                            />
+                            {inst.status}
                           </span>
                         )}
-                      </div>
-                    </td>
+                      </td>
 
-                    <td className="px-4 py-3.5 font-mono text-[11px] text-slate-500">
-                      {inst.lastExecution ?? '—'}
-                    </td>
+                      <td className="px-4 py-3.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="rounded bg-slate-900 px-2 py-0.5 font-mono text-[11px] font-medium text-white">
+                            {formatHardwareLabel(inst)}
+                          </span>
+                          {inst.highMem && (
+                            <span className="rounded border border-indigo-200 bg-indigo-50 px-1.5 py-0.5 text-[11px] font-medium text-indigo-700">
+                              High-RAM
+                            </span>
+                          )}
+                        </div>
+                      </td>
 
-                    <td className="px-5 py-3.5">
-                      <div className="flex items-center justify-end gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => setDetailInstance(inst)}
-                          className="btn-press inline-flex items-center gap-1 whitespace-nowrap rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
-                        >
-                          <Eye className="h-3.5 w-3.5" />
-                          <span>详情</span>
-                        </button>
-                        {inst.sessionName !== '?' && (
-                          <button
-                            type="button"
-                            onClick={() => setGcpSessionInput(inst.sessionName)}
-                            className="btn-press inline-flex items-center gap-1 whitespace-nowrap rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
-                          >
-                            <ShieldCheck className="h-3.5 w-3.5" />
-                            <span>GCP 授权</span>
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() => openStopModal(inst)}
-                          className="btn-press inline-flex items-center gap-1 whitespace-nowrap rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-xs font-medium text-rose-700 hover:bg-rose-100"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                          <span>销毁</span>
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                ))
+                      <td className="px-4 py-3.5 font-mono text-[11px] text-slate-500">
+                        {isProvisioning
+                          ? '后台创建中…'
+                          : isFailed
+                            ? '创建失败'
+                            : (inst.lastExecution ?? '—')}
+                      </td>
+
+                      <td className="px-5 py-3.5">
+                        <div className="flex items-center justify-end gap-1.5">
+                          {isProvisioning ? (
+                            <button
+                              type="button"
+                              disabled={isCancelling}
+                              onClick={() =>
+                                void handleCancelCreation(inst.sessionName)
+                              }
+                              className="btn-press inline-flex items-center gap-1 whitespace-nowrap rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1 text-xs font-medium text-amber-800 hover:bg-amber-100 disabled:opacity-50"
+                            >
+                              <XCircle className="h-3.5 w-3.5" />
+                              <span>{isCancelling ? '取消中…' : '取消创建'}</span>
+                            </button>
+                          ) : isFailed ? (
+                            <button
+                              type="button"
+                              disabled={isCancelling}
+                              onClick={() =>
+                                void handleCancelCreation(inst.sessionName)
+                              }
+                              className="btn-press inline-flex items-center gap-1 whitespace-nowrap rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-xs font-medium text-rose-700 hover:bg-rose-100 disabled:opacity-50"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                              <span>{isCancelling ? '移除中…' : '移除'}</span>
+                            </button>
+                          ) : (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => setDetailInstance(inst)}
+                                className="btn-press inline-flex items-center gap-1 whitespace-nowrap rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                              >
+                                <Eye className="h-3.5 w-3.5" />
+                                <span>详情</span>
+                              </button>
+                              {inst.sessionName !== '?' && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setGcpSessionInput(inst.sessionName)
+                                  }
+                                  className="btn-press inline-flex items-center gap-1 whitespace-nowrap rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                                >
+                                  <ShieldCheck className="h-3.5 w-3.5" />
+                                  <span>GCP 授权</span>
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => openStopModal(inst)}
+                                className="btn-press inline-flex items-center gap-1 whitespace-nowrap rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-xs font-medium text-rose-700 hover:bg-rose-100"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                                <span>销毁</span>
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })
               )}
             </tbody>
           </table>

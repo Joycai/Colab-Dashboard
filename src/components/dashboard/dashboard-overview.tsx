@@ -19,10 +19,11 @@ import {
   Settings2,
   SlidersHorizontal,
   Trash2,
+  XCircle,
 } from 'lucide-react';
 import { useConsole } from '@/components/console-provider';
 import { formatHardwareLabel } from '@/components/instances/launch-instance-modal';
-import { formatLocalTime } from '@/lib/api-client';
+import { ApiClientError, formatLocalTime } from '@/lib/api-client';
 
 export function DashboardOverview() {
   const {
@@ -43,11 +44,20 @@ export function DashboardOverview() {
     openLaunchModal,
     openDeploymentGuide,
     openStopModal,
+    cancelInstanceCreation,
+    notify,
   } = useConsole();
 
   const cliReady = cliStatus?.status === 'ready';
   const isAuthenticated = authStatus?.status === 'authenticated';
   const canQueryUsage = cliReady && isAuthenticated;
+
+  const liveInstances = instances.filter(
+    (inst) => inst.status !== 'provisioning' && inst.status !== 'failed',
+  );
+  const provisioningCount = instances.filter(
+    (inst) => inst.status === 'provisioning',
+  ).length;
 
   const estimatedHoursLeft =
     usage?.remainingUnits !== null &&
@@ -58,16 +68,20 @@ export function DashboardOverview() {
       : null;
 
   const activeCount = canQueryUsage
-    ? instances.length > 0
-      ? instances.length
+    ? liveInstances.length > 0
+      ? liveInstances.length
       : (usage?.activeAssignments ?? 0)
     : null;
 
   const hardwareSummary = (() => {
     if (!canQueryUsage) return '登录后同步活跃算力资源';
-    if (instances.length === 0) return '当前无运行中运行时';
+    if (liveInstances.length === 0) {
+      return provisioningCount > 0
+        ? `有 ${provisioningCount} 台正在创建`
+        : '当前无运行中运行时';
+    }
     const counts = new Map<string, number>();
-    for (const inst of instances) {
+    for (const inst of liveInstances) {
       const key =
         inst.acceleratorType === 'cpu'
           ? 'CPU'
@@ -241,6 +255,11 @@ export function DashboardOverview() {
                 {activeCount !== null ? activeCount : '—'}
               </span>
               <span className="text-xs font-medium text-slate-500">台</span>
+              {provisioningCount > 0 && (
+                <span className="ml-1 rounded-full bg-sky-100 px-2 py-0.5 text-[10px] font-semibold text-sky-700">
+                  +{provisioningCount} 创建中
+                </span>
+              )}
             </div>
             <p className="mt-1 truncate text-[11px] text-slate-500">
               {hardwareSummary}
@@ -394,45 +413,120 @@ export function DashboardOverview() {
             </div>
           ) : (
             <ul className="mt-4 divide-y divide-slate-100 rounded-xl border border-slate-200">
-              {instances.map((inst) => (
-                <li
-                  key={`${inst.sessionName}-${inst.endpoint}`}
-                  className="flex flex-wrap items-center justify-between gap-3 px-4 py-3"
-                >
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="truncate font-mono text-xs font-semibold text-slate-900">
-                        {inst.sessionName === '?'
-                          ? `未命名 (${inst.endpoint})`
-                          : inst.sessionName}
-                      </span>
-                      <span className="rounded bg-slate-900 px-1.5 py-0.5 font-mono text-[10px] font-medium text-white">
-                        {formatHardwareLabel(inst)}
-                      </span>
-                      {inst.highMem && (
-                        <span className="rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-medium text-indigo-700">
-                          High-RAM
-                        </span>
-                      )}
-                      <span className="rounded bg-emerald-50 px-1.5 py-0.5 font-mono text-[10px] font-medium uppercase text-emerald-700">
-                        {inst.status}
-                      </span>
-                    </div>
-                    <p className="mt-0.5 truncate font-mono text-[11px] text-slate-500">
-                      {inst.endpoint}
-                    </p>
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={() => openStopModal(inst)}
-                    className="btn-press inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-xs font-medium text-rose-700 hover:bg-rose-100"
+              {instances.map((inst) => {
+                const isProvisioning = inst.status === 'provisioning';
+                const isFailed = inst.status === 'failed';
+                return (
+                  <li
+                    key={`${inst.sessionName}-${inst.endpoint}`}
+                    className={`flex flex-wrap items-center justify-between gap-3 px-4 py-3 ${
+                      isProvisioning
+                        ? 'bg-sky-50/40'
+                        : isFailed
+                          ? 'bg-rose-50/40'
+                          : ''
+                    }`}
                   >
-                    <Trash2 className="h-3.5 w-3.5" />
-                    <span>销毁</span>
-                  </button>
-                </li>
-              ))}
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="truncate font-mono text-xs font-semibold text-slate-900">
+                          {inst.sessionName === '?'
+                            ? `未命名 (${inst.endpoint})`
+                            : inst.sessionName}
+                        </span>
+                        <span className="rounded bg-slate-900 px-1.5 py-0.5 font-mono text-[10px] font-medium text-white">
+                          {formatHardwareLabel(inst)}
+                        </span>
+                        {inst.highMem && (
+                          <span className="rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-medium text-indigo-700">
+                            High-RAM
+                          </span>
+                        )}
+                        {isProvisioning ? (
+                          <span className="inline-flex items-center gap-1 rounded bg-sky-100 px-1.5 py-0.5 text-[10px] font-medium text-sky-800">
+                            <RefreshCw className="h-2.5 w-2.5 animate-spin" />
+                            <span>正在创建</span>
+                          </span>
+                        ) : isFailed ? (
+                          <span className="rounded bg-rose-100 px-1.5 py-0.5 text-[10px] font-medium text-rose-800">
+                            创建失败
+                          </span>
+                        ) : (
+                          <span className="rounded bg-emerald-50 px-1.5 py-0.5 font-mono text-[10px] font-medium uppercase text-emerald-700">
+                            {inst.status}
+                          </span>
+                        )}
+                      </div>
+                      <p
+                        className={`mt-0.5 truncate text-[11px] ${
+                          isFailed
+                            ? 'text-rose-600'
+                            : isProvisioning
+                              ? 'text-sky-700'
+                              : 'font-mono text-slate-500'
+                        }`}
+                      >
+                        {isProvisioning
+                          ? (inst.creationMessage ?? '正在向 Colab 申请 VM 实例…')
+                          : isFailed
+                            ? (inst.creationError ?? '创建失败，请移除后重试')
+                            : inst.endpoint}
+                      </p>
+                    </div>
+
+                    {isProvisioning ? (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void cancelInstanceCreation(inst.sessionName).catch(
+                            (err: unknown) =>
+                              notify({
+                                type: 'error',
+                                message:
+                                  err instanceof ApiClientError
+                                    ? err.message
+                                    : '取消创建任务失败',
+                              }),
+                          )
+                        }
+                        className="btn-press inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1 text-xs font-medium text-amber-800 hover:bg-amber-100"
+                      >
+                        <XCircle className="h-3.5 w-3.5" />
+                        <span>取消</span>
+                      </button>
+                    ) : isFailed ? (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void cancelInstanceCreation(inst.sessionName).catch(
+                            (err: unknown) =>
+                              notify({
+                                type: 'error',
+                                message:
+                                  err instanceof ApiClientError
+                                    ? err.message
+                                    : '移除失败记录失败',
+                              }),
+                          )
+                        }
+                        className="btn-press inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-xs font-medium text-rose-700 hover:bg-rose-100"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        <span>移除</span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => openStopModal(inst)}
+                        className="btn-press inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-xs font-medium text-rose-700 hover:bg-rose-100"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        <span>销毁</span>
+                      </button>
+                    )}
+                  </li>
+                );
+              })}
             </ul>
           )}
         </section>

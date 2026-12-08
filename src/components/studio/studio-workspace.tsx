@@ -63,18 +63,26 @@ export function StudioWorkspace() {
     }
   }, []);
 
+  const readyInstances = useMemo(
+    () =>
+      instances.filter(
+        (item) => item.status !== 'provisioning' && item.status !== 'failed',
+      ),
+    [instances],
+  );
+
   // Pick first GPU instance (or first active instance) automatically.
   const preferredSession = useMemo(() => {
-    if (instances.length === 0) return null;
+    if (readyInstances.length === 0) return null;
     if (
       selectedSession &&
-      instances.some((item) => item.sessionName === selectedSession)
+      readyInstances.some((item) => item.sessionName === selectedSession)
     ) {
       return selectedSession;
     }
-    const gpuInst = instances.find((item) => item.acceleratorType === 'gpu');
-    return (gpuInst ?? instances[0]).sessionName;
-  }, [instances, selectedSession]);
+    const gpuInst = readyInstances.find((item) => item.acceleratorType === 'gpu');
+    return (gpuInst ?? readyInstances[0]).sessionName;
+  }, [readyInstances, selectedSession]);
 
   useEffect(() => {
     if (preferredSession !== selectedSession) {
@@ -146,7 +154,7 @@ export function StudioWorkspace() {
   }, [hasActiveJobs, refreshJobs]);
 
   const selectedInstance =
-    instances.find((item) => item.sessionName === preferredSession) ?? null;
+    readyInstances.find((item) => item.sessionName === preferredSession) ?? null;
 
   const handleReuseParams = (job: PublicStudioJob) => {
     const assetById = new Map(job.inputAssets.map((a) => [a.id, a]));
@@ -327,7 +335,7 @@ export function StudioWorkspace() {
       {/* Shared Colab Runtime & Tunnel Bar */}
       <RuntimeBar
         activeModelId={activeModelId}
-        instances={instances}
+        instances={readyInstances}
         selectedSession={preferredSession}
         onSelectSession={(name) => setSelectedSession(name)}
         runtime={runtime}
