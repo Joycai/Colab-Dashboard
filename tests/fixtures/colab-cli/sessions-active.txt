@@ -1,0 +1,4 @@
+[dev-t4] m-s-abc12345 | Hardware: T4 | Shape: Standard | Variant: GPU
+[train-a100] m-s-def67890 | Hardware: A100 | Shape: High-RAM | Variant: GPU
+[cpu-box] m-s-cpu999 | Hardware: CPU | Shape: Standard | Variant: DEFAULT
+[tpu-v5] m-s-tpu111 | Hardware: V5E1 | Shape: Standard | Variant: TPU

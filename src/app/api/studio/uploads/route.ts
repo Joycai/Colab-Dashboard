@@ -1,0 +1,55 @@
+import {
+  errorJson,
+  guardSameOrigin,
+  handleAdapterError,
+  okJson,
+} from '@/server/http/response';
+import {
+  saveUploadedInputAsset,
+  toPublicAsset,
+} from '@/server/studio/asset-store';
+
+export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
+
+export async function POST(request: Request) {
+  const originError = guardSameOrigin(request);
+  if (originError) return originError;
+
+  try {
+    const formData = await request.formData();
+    const rawFile = formData.get('file');
+    if (!rawFile || !(rawFile instanceof Blob)) {
+      return errorJson('INVALID_INPUT', '请通过 file 字段上传参考图片', 400);
+    }
+
+    const arrayBuffer = await rawFile.arrayBuffer();
+    const filename =
+      'name' in rawFile && typeof rawFile.name === 'string'
+        ? rawFile.name
+        : 'upload.png';
+
+    const rawWidth = formData.get('width');
+    const rawHeight = formData.get('height');
+    const width =
+      typeof rawWidth === 'string' && /^\d+$/.test(rawWidth)
+        ? Number.parseInt(rawWidth, 10)
+        : undefined;
+    const height =
+      typeof rawHeight === 'string' && /^\d+$/.test(rawHeight)
+        ? Number.parseInt(rawHeight, 10)
+        : undefined;
+
+    const record = await saveUploadedInputAsset({
+      buffer: Buffer.from(arrayBuffer),
+      originalFilename: filename,
+      mimeType: rawFile.type || 'application/octet-stream',
+      width: width && width > 0 ? width : undefined,
+      height: height && height > 0 ? height : undefined,
+    });
+
+    return okJson(toPublicAsset(record), 201);
+  } catch (err) {
+    return handleAdapterError(err);
+  }
+}

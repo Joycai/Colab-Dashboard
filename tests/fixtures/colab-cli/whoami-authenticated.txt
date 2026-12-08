@@ -1,0 +1,11 @@
+Auth provider: oauth2
+Email:         demo.user@example.com
+Audience:      764086051850-exampleclientid.apps.googleusercontent.com
+Expires in:    59m
+Scopes:
+  - https://www.googleapis.com/auth/cloud-platform
+  - https://www.googleapis.com/auth/colaboratory
+  - https://www.googleapis.com/auth/drive.file
+  - https://www.googleapis.com/auth/userinfo.email
+  - https://www.googleapis.com/auth/userinfo.profile
+  - openid

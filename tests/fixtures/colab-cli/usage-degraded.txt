@@ -1,0 +1,3 @@
+Compute quota summary unavailable in legacy format
+Subscription tier: Pro+
+Bearer ya29.sampleSensitiveTokenThatMustBeRedacted

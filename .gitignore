@@ -1,0 +1,31 @@
+# Dependencies & package manager
+node_modules/
+.pnpm-store/
+
+# Next.js build & typegen
+.next/
+out/
+*.tsbuildinfo
+next-env.d.ts
+
+# Test & coverage artifacts
+coverage/
+playwright-report/
+test-results/
+
+# Local environment & runtime data (never commit secrets or local presets/logs)
+.env
+.env.local
+.env.*.local
+.local-data/
+data/
+*.log
+*.local.json
+
+# OS / IDE / Agent local state
+.DS_Store
+.idea/
+.vscode/*
+!.vscode/extensions.json
+.claude/worktrees/
+.codex/local/

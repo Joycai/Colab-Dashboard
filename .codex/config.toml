@@ -1,0 +1,9 @@
+# Codex 项目级配置文件
+# 仓库的主要开发规范与工程约束定义在根目录的 AGENTS.md 中。
+# 请勿在此文件提交任何个人本地路径、OAuth Token、API Key 或敏感凭据。
+
+# 示例（需要时按当前 Codex CLI 版本支持的配置项取消注释）：
+# model_reasoning_effort = "medium"
+#
+# [features]
+# hooks = true

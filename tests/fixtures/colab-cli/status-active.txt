@@ -1,0 +1,3 @@
+[dev-t4] m-s-abc12345 | Hardware: T4 | Shape: Standard | Variant: GPU | Status: IDLE
+  Last Execution: train.py | Cell: cell-2 at 2026-12-07 12:00:00
+[train-a100] m-s-def67890 | Hardware: A100 | Shape: High-RAM | Variant: GPU | Status: BUSY (python)

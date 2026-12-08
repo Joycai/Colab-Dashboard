@@ -1,0 +1,303 @@
+import 'server-only';
+import { randomUUID } from 'node:crypto';
+import type { StudioAssetKind } from '@/lib/schemas/studio';
+import { ColabAdapterError } from '@/server/colab/errors';
+import { redactSensitiveText } from '@/server/colab/redactor';
+
+export interface ComfyOutputFileRef {
+  filename: string;
+  subfolder: string;
+  type: string;
+  kind: StudioAssetKind;
+}
+
+function assertLocalhostComfyUrl(baseUrl: string): void {
+  const parsed = new URL(baseUrl);
+  if (
+    parsed.protocol !== 'http:' ||
+    (parsed.hostname !== '127.0.0.1' && parsed.hostname !== 'localhost')
+  ) {
+    throw new ColabAdapterError(
+      'INVALID_INPUT',
+      'ComfyUI 客户端仅允许访问本机回环隧道地址',
+    );
+  }
+}
+
+export async function getSystemStats(baseUrl: string): Promise<unknown> {
+  assertLocalhostComfyUrl(baseUrl);
+  const resp = await fetch(`${baseUrl}/system_stats`, {
+    signal: AbortSignal.timeout(4_000),
+    cache: 'no-store',
+  });
+  if (!resp.ok) {
+    throw new ColabAdapterError(
+      'CLI_EXEC_ERROR',
+      `ComfyUI /system_stats 响应异常（HTTP ${resp.status}）`,
+    );
+  }
+  return resp.json();
+}
+
+export async function getObjectInfo(
+  baseUrl: string,
+  nodeClass?: string,
+): Promise<Record<string, unknown>> {
+  assertLocalhostComfyUrl(baseUrl);
+  const endpoint = nodeClass
+    ? `${baseUrl}/object_info/${encodeURIComponent(nodeClass)}`
+    : `${baseUrl}/object_info`;
+  const resp = await fetch(endpoint, {
+    signal: AbortSignal.timeout(8_000),
+    cache: 'no-store',
+  });
+  if (!resp.ok) {
+    throw new ColabAdapterError(
+      'CLI_EXEC_ERROR',
+      `查询 ComfyUI 节点信息失败（HTTP ${resp.status}）`,
+    );
+  }
+  return (await resp.json()) as Record<string, unknown>;
+}
+
+export function extractChoiceListFromObjectInfo(
+  objectInfo: Record<string, unknown>,
+  nodeClass: string,
+  inputKey: string,
+): string[] {
+  const nodeMeta = objectInfo[nodeClass] as
+    | { input?: { required?: Record<string, unknown> } }
+    | undefined;
+  const spec = nodeMeta?.input?.required?.[inputKey];
+  if (Array.isArray(spec) && Array.isArray(spec[0])) {
+    return spec[0].filter((item): item is string => typeof item === 'string');
+  }
+  return [];
+}
+
+export async function uploadImageToComfy(
+  baseUrl: string,
+  input: { buffer: Buffer; filename: string; mimeType: string },
+): Promise<string> {
+  assertLocalhostComfyUrl(baseUrl);
+  const form = new FormData();
+  const blob = new Blob([new Uint8Array(input.buffer)], {
+    type: input.mimeType,
+  });
+  form.append('image', blob, input.filename);
+  form.append('type', 'input');
+  form.append('overwrite', 'true');
+
+  const resp = await fetch(`${baseUrl}/upload/image`, {
+    method: 'POST',
+    body: form,
+    signal: AbortSignal.timeout(30_000),
+    cache: 'no-store',
+  });
+
+  if (!resp.ok) {
+    const text = await resp.text().catch(() => '');
+    throw new ColabAdapterError(
+      'CLI_EXEC_ERROR',
+      `上传参考图至 ComfyUI 失败（HTTP ${resp.status}）`,
+      { details: redactSensitiveText(text) || undefined },
+    );
+  }
+
+  const data = (await resp.json()) as {
+    name?: string;
+    subfolder?: string;
+  };
+  if (!data.name) {
+    throw new ColabAdapterError('CLI_EXEC_ERROR', 'ComfyUI 未返回上传文件名');
+  }
+  return data.subfolder ? `${data.subfolder}/${data.name}` : data.name;
+}
+
+export async function queueComfyPrompt(
+  baseUrl: string,
+  workflow: Record<string, unknown>,
+  clientId = randomUUID(),
+): Promise<{ promptId: string }> {
+  assertLocalhostComfyUrl(baseUrl);
+  const resp = await fetch(`${baseUrl}/prompt`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      prompt: workflow,
+      client_id: clientId,
+    }),
+    signal: AbortSignal.timeout(20_000),
+    cache: 'no-store',
+  });
+
+  if (!resp.ok) {
+    const errBody = await resp.text().catch(() => '');
+    throw new ColabAdapterError(
+      'CLI_EXEC_ERROR',
+      `提交 ComfyUI 生成任务失败（HTTP ${resp.status}）`,
+      { details: redactSensitiveText(errBody).slice(0, 2000) || undefined },
+    );
+  }
+
+  const parsed = (await resp.json()) as {
+    prompt_id?: string;
+    node_errors?: unknown;
+  };
+  if (!parsed.prompt_id) {
+    throw new ColabAdapterError(
+      'CLI_EXEC_ERROR',
+      'ComfyUI 未返回有效的 prompt_id',
+      {
+        details: parsed.node_errors
+          ? redactSensitiveText(JSON.stringify(parsed.node_errors))
+          : undefined,
+      },
+    );
+  }
+
+  return { promptId: parsed.prompt_id };
+}
+
+export async function getComfyQueue(baseUrl: string): Promise<{
+  runningCount: number;
+  pendingCount: number;
+  runningPromptIds: string[];
+}> {
+  assertLocalhostComfyUrl(baseUrl);
+  const resp = await fetch(`${baseUrl}/queue`, {
+    signal: AbortSignal.timeout(5_000),
+    cache: 'no-store',
+  });
+  if (!resp.ok) {
+    return { runningCount: 0, pendingCount: 0, runningPromptIds: [] };
+  }
+  const data = (await resp.json()) as {
+    queue_running?: unknown[][];
+    queue_pending?: unknown[][];
+  };
+  const running = Array.isArray(data.queue_running) ? data.queue_running : [];
+  const pending = Array.isArray(data.queue_pending) ? data.queue_pending : [];
+  const runningPromptIds = running
+    .map((item) => (Array.isArray(item) && typeof item[1] === 'string' ? item[1] : null))
+    .filter((id): id is string => Boolean(id));
+
+  return {
+    runningCount: running.length,
+    pendingCount: pending.length,
+    runningPromptIds,
+  };
+}
+
+export interface ComfyHistoryEntry {
+  status?: {
+    status_str?: string;
+    completed?: boolean;
+    messages?: unknown[];
+  };
+  outputs?: Record<string, Record<string, unknown>>;
+}
+
+export async function getComfyHistory(
+  baseUrl: string,
+  promptId: string,
+): Promise<ComfyHistoryEntry | null> {
+  assertLocalhostComfyUrl(baseUrl);
+  const resp = await fetch(
+    `${baseUrl}/history/${encodeURIComponent(promptId)}`,
+    {
+      signal: AbortSignal.timeout(8_000),
+      cache: 'no-store',
+    },
+  );
+  if (!resp.ok) {
+    return null;
+  }
+  const data = (await resp.json()) as Record<string, ComfyHistoryEntry>;
+  return data[promptId] ?? null;
+}
+
+export function extractComfyOutputFiles(
+  historyEntry: ComfyHistoryEntry,
+): ComfyOutputFileRef[] {
+  const outputs = historyEntry.outputs ?? {};
+  const results: ComfyOutputFileRef[] = [];
+
+  for (const nodeOutput of Object.values(outputs)) {
+    if (!nodeOutput || typeof nodeOutput !== 'object') continue;
+
+    for (const bucketKey of ['videos', 'gifs', 'images']) {
+      const items = nodeOutput[bucketKey];
+      if (!Array.isArray(items)) continue;
+
+      for (const raw of items) {
+        if (!raw || typeof raw !== 'object') continue;
+        const item = raw as {
+          filename?: unknown;
+          subfolder?: unknown;
+          type?: unknown;
+        };
+        if (typeof item.filename !== 'string' || !item.filename) continue;
+
+        const lower = item.filename.toLowerCase();
+        const isVideo =
+          lower.endsWith('.mp4') ||
+          lower.endsWith('.webm') ||
+          lower.endsWith('.mov') ||
+          bucketKey === 'videos';
+        const isImage =
+          lower.endsWith('.png') ||
+          lower.endsWith('.jpg') ||
+          lower.endsWith('.jpeg') ||
+          lower.endsWith('.webp');
+
+        if (!isVideo && !isImage) continue;
+
+        results.push({
+          filename: item.filename,
+          subfolder: typeof item.subfolder === 'string' ? item.subfolder : '',
+          type: typeof item.type === 'string' ? item.type : 'output',
+          kind: isVideo ? 'video' : 'image',
+        });
+      }
+    }
+  }
+
+  return results;
+}
+
+export async function downloadComfyOutputFile(
+  baseUrl: string,
+  ref: { filename: string; subfolder: string; type: string },
+): Promise<Buffer> {
+  assertLocalhostComfyUrl(baseUrl);
+  const params = new URLSearchParams({
+    filename: ref.filename,
+    subfolder: ref.subfolder,
+    type: ref.type,
+  });
+
+  const resp = await fetch(`${baseUrl}/view?${params.toString()}`, {
+    signal: AbortSignal.timeout(60_000),
+    cache: 'no-store',
+  });
+
+  if (!resp.ok) {
+    throw new ColabAdapterError(
+      'CLI_EXEC_ERROR',
+      `下载 ComfyUI 输出产物失败（HTTP ${resp.status}）`,
+    );
+  }
+
+  const arrayBuf = await resp.arrayBuffer();
+  return Buffer.from(arrayBuf);
+}
+
+export async function interruptComfyExecution(baseUrl: string): Promise<void> {
+  assertLocalhostComfyUrl(baseUrl);
+  await fetch(`${baseUrl}/interrupt`, {
+    method: 'POST',
+    signal: AbortSignal.timeout(5_000),
+    cache: 'no-store',
+  }).catch(() => undefined);
+}

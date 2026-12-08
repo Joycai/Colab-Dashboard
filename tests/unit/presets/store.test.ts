@@ -1,0 +1,179 @@
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { createPresetInputSchema } from '@/lib/schemas/preset';
+import {
+  createPreset,
+  deletePreset,
+  getPresetById,
+  listPresets,
+  updatePreset,
+} from '@/server/presets/store';
+
+const tempDirs: string[] = [];
+
+async function makeTempDir(): Promise<string> {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'colab-presets-test-'));
+  tempDirs.push(dir);
+  return dir;
+}
+
+afterEach(async () => {
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop()!;
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+describe('presets store', () => {
+  it('auto-seeds 6 starter presets (including MiniMax-H3 and HF GGUF LLM) with schemaVersion 1 and leaves no temp files', async () => {
+    const dir = await makeTempDir();
+    const presets = await listPresets(dir);
+
+    expect(presets).toHaveLength(6);
+    expect(presets.map((p) => p.id)).toEqual([
+      'preset-cpu-standard',
+      'preset-t4-standard',
+      'preset-l4-inference',
+      'preset-a100-highmem',
+      'preset-minimax-h3-deploy',
+      'preset-hf-gguf-llm-deploy',
+    ]);
+
+    const minimax = presets.find((p) => p.id === 'preset-minimax-h3-deploy');
+    expect(minimax?.deployment?.templateId).toBe('minimax-h3');
+    expect(minimax?.acceleratorModel).toBe('G4');
+
+    const llm = presets.find((p) => p.id === 'preset-hf-gguf-llm-deploy');
+    expect(llm?.deployment?.templateId).toBe('hf-gguf-llm');
+    expect(llm?.acceleratorModel).toBe('A100');
+    if (llm?.deployment?.templateId === 'hf-gguf-llm') {
+      expect(llm.deployment.hfRepoId).toBe(
+        'AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF',
+      );
+      expect(llm.deployment.localPort).toBe(8080);
+    }
+
+    const files = await fs.readdir(dir);
+    expect(files).toEqual(['presets.json']);
+
+    const raw = JSON.parse(
+      await fs.readFile(path.join(dir, 'presets.json'), 'utf8'),
+    );
+    expect(raw.schemaVersion).toBe(1);
+    expect(raw.presets).toHaveLength(6);
+  });
+
+  it('migrates legacy 4-preset files to include MiniMax-H3 and HF GGUF LLM and respects dismissedBuiltins after delete', async () => {
+    const dir = await makeTempDir();
+    const now = '2026-12-07T00:00:00.000Z';
+    await fs.writeFile(
+      path.join(dir, 'presets.json'),
+      JSON.stringify({
+        schemaVersion: 1,
+        presets: [
+          {
+            id: 'preset-custom-keep',
+            name: '自定义保留模板',
+            description: 'legacy custom',
+            acceleratorType: 'gpu',
+            acceleratorModel: 'T4',
+            highMem: false,
+            pinned: false,
+            isDefault: false,
+            createdAt: now,
+            updatedAt: now,
+          },
+        ],
+      }),
+      'utf8',
+    );
+
+    const migrated = await listPresets(dir);
+    expect(migrated.some((p) => p.id === 'preset-custom-keep')).toBe(true);
+    expect(migrated.some((p) => p.id === 'preset-minimax-h3-deploy')).toBe(
+      true,
+    );
+    expect(migrated.some((p) => p.id === 'preset-hf-gguf-llm-deploy')).toBe(
+      true,
+    );
+
+    const deleted = await deletePreset('preset-minimax-h3-deploy', dir);
+    expect(deleted).toBe(true);
+    const deletedLlm = await deletePreset('preset-hf-gguf-llm-deploy', dir);
+    expect(deletedLlm).toBe(true);
+
+    const afterDelete = await listPresets(dir);
+    expect(afterDelete.some((p) => p.id === 'preset-minimax-h3-deploy')).toBe(
+      false,
+    );
+    expect(afterDelete.some((p) => p.id === 'preset-hf-gguf-llm-deploy')).toBe(
+      false,
+    );
+    expect(afterDelete.some((p) => p.id === 'preset-custom-keep')).toBe(true);
+  });
+
+  it('creates, updates, and deletes presets atomically and normalizes single-shape highMem', async () => {
+    const dir = await makeTempDir();
+    await listPresets(dir);
+
+    const validatedCreate = createPresetInputSchema.parse({
+      name: 'L4 测试模板',
+      description: '单形状验证',
+      sessionNamePrefix: 'test-l4',
+      acceleratorType: 'gpu',
+      acceleratorModel: 'l4',
+      highMem: true,
+      pinned: false,
+    });
+
+    // L4 is single-shape, so highMem is normalized to false
+    expect(validatedCreate.acceleratorModel).toBe('L4');
+    expect(validatedCreate.highMem).toBe(false);
+
+    const created = await createPreset(validatedCreate, dir);
+    expect(created.id).toMatch(/^preset-/);
+    expect((await getPresetById(created.id, dir))?.name).toBe('L4 测试模板');
+
+    const updated = await updatePreset(
+      created.id,
+      {
+        name: 'A100 升级模板',
+        acceleratorType: 'gpu',
+        acceleratorModel: 'A100',
+        highMem: true,
+        pinned: true,
+      },
+      dir,
+    );
+    expect(updated?.acceleratorModel).toBe('A100');
+    expect(updated?.highMem).toBe(true);
+    expect(updated?.pinned).toBe(true);
+
+    const deleted = await deletePreset(created.id, dir);
+    expect(deleted).toBe(true);
+    expect(await getPresetById(created.id, dir)).toBeNull();
+
+    const files = await fs.readdir(dir);
+    expect(files).toEqual(['presets.json']);
+  });
+
+  it('rejects invalid hardware combinations and unsafe session prefixes', () => {
+    expect(
+      createPresetInputSchema.safeParse({
+        name: 'Bad CPU',
+        acceleratorType: 'cpu',
+        acceleratorModel: 'A100',
+      }).success,
+    ).toBe(false);
+
+    expect(
+      createPresetInputSchema.safeParse({
+        name: 'Bad Prefix',
+        sessionNamePrefix: '../bad;rm',
+        acceleratorType: 'cpu',
+      }).success,
+    ).toBe(false);
+  });
+});

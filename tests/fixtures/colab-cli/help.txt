@@ -1,0 +1,32 @@
+ Usage: colab [OPTIONS] COMMAND [ARGS]...
+
+ Colab CLI
+
+╭─ Commands ───────────────────────────────────────────────────────────────────╮
+│ download        Download a file from a session                               │
+│ drivemount      Mount Google Drive at path                                   │
+│ edit            Edit a file on a running Colab session                       │
+│ exec            Execute code in a session                                    │
+│ help            Show help for a command.                                     │
+│ install         Install python packages on the VM                            │
+│ log             Manage and view session history logs                         │
+│ logout          Sign out by clearing the local OAuth2 token                  │
+│ ls              List files in a session                                      │
+│ new             Create a new session                                         │
+│ pay             Open the Colab signup page to manage compute units           │
+│ readme          Print the bundled README.md file                             │
+│ repl            Start an interactive REPL                                    │
+│ restart-kernel  Restart a session's kernel                                   │
+│ rm              Remove a remote file                                         │
+│ run             Run a Python script on a fresh Colab VM, then release the VM │
+│ sessions        List all active sessions                                     │
+│ skill           Print the bundled SKILL.md file                              │
+│ ssh             Connect to a Colab runtime via SSH.                          │
+│ status          Show session status                                          │
+│ stop            Stop a session, or all sessions with --all                   │
+│ update          Check for latest version and print if an update is available │
+│ upload          Upload a file to a session                                   │
+│ url             Print a browser URL that connects to an existing session.    │
+│ usage           Show account compute-unit usage rate and balance             │
+│ version         Show the version of the Colab CLI                            │
+╰──────────────────────────────────────────────────────────────────────────────╯
