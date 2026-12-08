@@ -129,7 +129,7 @@ export function InstancesView() {
             type="button"
             onClick={() => void handleRefresh()}
             disabled={instancesLoading || !canOperate}
-            className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
+            className="btn-press inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
           >
             <RefreshCw
               className={`h-3.5 w-3.5 ${instancesLoading ? 'animate-spin' : ''}`}
@@ -141,7 +141,7 @@ export function InstancesView() {
             type="button"
             disabled={!canOperate}
             onClick={() => openLaunchModal(null)}
-            className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50"
+            className="btn-press inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50"
           >
             <Plus className="h-3.5 w-3.5" />
             <span>新建实例</span>
@@ -184,7 +184,7 @@ export function InstancesView() {
                         type="button"
                         onClick={openLoginModal}
                         disabled={!cliReady}
-                        className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg bg-slate-900 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-slate-800 disabled:opacity-50"
+                        className="btn-press inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg bg-slate-900 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-slate-800 disabled:opacity-50"
                       >
                         <LogIn className="h-3.5 w-3.5" />
                         <span>登录 Google Colab</span>
@@ -212,7 +212,7 @@ export function InstancesView() {
                           type="button"
                           onClick={() => openLaunchModal(null)}
                           disabled={!canOperate}
-                          className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-800 disabled:opacity-50"
+                          className="btn-press inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-800 disabled:opacity-50"
                         >
                           <Plus className="h-3.5 w-3.5" />
                           <span>新建实例</span>
@@ -286,7 +286,7 @@ export function InstancesView() {
                         <button
                           type="button"
                           onClick={() => setDetailInstance(inst)}
-                          className="inline-flex items-center gap-1 whitespace-nowrap rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                          className="btn-press inline-flex items-center gap-1 whitespace-nowrap rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
                         >
                           <Eye className="h-3.5 w-3.5" />
                           <span>详情</span>
@@ -295,7 +295,7 @@ export function InstancesView() {
                           <button
                             type="button"
                             onClick={() => setGcpSessionInput(inst.sessionName)}
-                            className="inline-flex items-center gap-1 whitespace-nowrap rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                            className="btn-press inline-flex items-center gap-1 whitespace-nowrap rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
                           >
                             <ShieldCheck className="h-3.5 w-3.5" />
                             <span>GCP 授权</span>
@@ -304,7 +304,7 @@ export function InstancesView() {
                         <button
                           type="button"
                           onClick={() => openStopModal(inst)}
-                          className="inline-flex items-center gap-1 whitespace-nowrap rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-xs font-medium text-rose-700 hover:bg-rose-100"
+                          className="btn-press inline-flex items-center gap-1 whitespace-nowrap rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-xs font-medium text-rose-700 hover:bg-rose-100"
                         >
                           <Trash2 className="h-3.5 w-3.5" />
                           <span>销毁</span>
@@ -350,7 +350,7 @@ export function InstancesView() {
           <button
             type="submit"
             disabled={!isAuthenticated || gcpSubmitting}
-            className="inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
+            className="btn-press inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
           >
             <Terminal className="h-3.5 w-3.5" />
             <span>{gcpSubmitting ? '校验中…' : '生成授权指引'}</span>
@@ -370,16 +370,16 @@ export function InstancesView() {
             <button
               type="button"
               onClick={() => void handleCopyCommand(gcpResult.command)}
-              className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100"
+              className="btn-press inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100"
             >
               {copiedCmd ? (
                 <>
-                  <Check className="h-3.5 w-3.5 text-emerald-600" />
+                  <Check key="check" className="copy-icon-pop h-3.5 w-3.5 text-emerald-600" />
                   <span>已复制</span>
                 </>
               ) : (
                 <>
-                  <Copy className="h-3.5 w-3.5" />
+                  <Copy key="copy" className="copy-icon-pop h-3.5 w-3.5" />
                   <span>复制命令</span>
                 </>
               )}

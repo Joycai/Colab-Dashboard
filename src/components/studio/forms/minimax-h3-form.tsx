@@ -3,7 +3,6 @@
 import { useState } from 'react';
 import {
   ChevronDown,
-  ChevronUp,
   Crop,
   ImagePlus,
   Loader2,
@@ -592,19 +591,19 @@ export function MiniMaxH3Form({
       <div className="rounded-xl border border-slate-200 bg-slate-50/70">
         <button
           type="button"
+          aria-expanded={advancedOpen}
           onClick={() => setAdvancedOpen((prev) => !prev)}
           className="flex w-full items-center justify-between px-3 py-2 text-xs font-medium text-slate-700"
         >
           <span>高级参数（Seed / Attention / Ref 尺寸）</span>
-          {advancedOpen ? (
-            <ChevronUp className="h-3.5 w-3.5" />
-          ) : (
-            <ChevronDown className="h-3.5 w-3.5" />
-          )}
+          <ChevronDown
+            data-open={advancedOpen ? 'true' : 'false'}
+            className="disclosure-chevron h-3.5 w-3.5"
+          />
         </button>
 
         {advancedOpen && (
-          <div className="grid grid-cols-2 gap-3 border-t border-slate-200 p-3 text-xs">
+          <div className="disclosure-panel grid grid-cols-2 gap-3 border-t border-slate-200 p-3 text-xs">
             <div className="space-y-1">
               <label className="font-medium text-slate-700">
                 随机种子（留空随机）

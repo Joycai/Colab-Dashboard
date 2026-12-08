@@ -235,16 +235,16 @@ export function AuthModals() {
                       setCopiedUrl(true);
                       setTimeout(() => setCopiedUrl(false), 1500);
                     }}
-                    className="inline-flex items-center gap-1 whitespace-nowrap rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100"
+                    className="btn-press inline-flex items-center gap-1 whitespace-nowrap rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100"
                   >
                     {copiedUrl ? (
                       <>
-                        <Check className="h-3.5 w-3.5 text-emerald-600" />
+                        <Check key="check" className="copy-icon-pop h-3.5 w-3.5 text-emerald-600" />
                         <span>已复制链接</span>
                       </>
                     ) : (
                       <>
-                        <Copy className="h-3.5 w-3.5" />
+                        <Copy key="copy" className="copy-icon-pop h-3.5 w-3.5" />
                         <span>复制授权链接</span>
                       </>
                     )}
@@ -283,14 +283,14 @@ export function AuthModals() {
                 <button
                   type="button"
                   onClick={() => void handleCancelLogin()}
-                  className="whitespace-nowrap rounded-lg border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                  className="btn-press whitespace-nowrap rounded-lg border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
                 >
                   取消
                 </button>
                 <button
                   type="submit"
                   disabled={loginSubmitting || !authCodeInput.trim()}
-                  className="whitespace-nowrap rounded-lg bg-slate-900 px-4 py-1.5 text-xs font-medium text-white hover:bg-slate-800 disabled:opacity-60"
+                  className="btn-press whitespace-nowrap rounded-lg bg-slate-900 px-4 py-1.5 text-xs font-medium text-white hover:bg-slate-800 disabled:opacity-60"
                 >
                   {loginSubmitting ? '验证交换中…' : '提交授权码并完成登录'}
                 </button>
@@ -309,7 +309,7 @@ export function AuthModals() {
               <button
                 type="button"
                 onClick={() => void startLoginFlow()}
-                className="whitespace-nowrap rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-800"
+                className="btn-press whitespace-nowrap rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-800"
               >
                 重试获取链接
               </button>
@@ -348,7 +348,7 @@ export function AuthModals() {
               autoFocus
               onClick={closeLogoutModal}
               disabled={logoutSubmitting}
-              className="whitespace-nowrap rounded-lg border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+              className="btn-press whitespace-nowrap rounded-lg border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
             >
               取消
             </button>
@@ -356,7 +356,7 @@ export function AuthModals() {
               type="button"
               onClick={handleConfirmLogout}
               disabled={logoutSubmitting}
-              className="whitespace-nowrap rounded-lg bg-rose-600 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-rose-700 disabled:opacity-60"
+              className="btn-press whitespace-nowrap rounded-lg bg-rose-600 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-rose-700 disabled:opacity-60"
             >
               {logoutSubmitting ? '退出中…' : '确认退出登录'}
             </button>

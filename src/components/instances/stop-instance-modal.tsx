@@ -119,7 +119,7 @@ export function StopInstanceModal() {
             autoFocus
             onClick={closeStopModal}
             disabled={submitting}
-            className="whitespace-nowrap rounded-lg border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+            className="btn-press whitespace-nowrap rounded-lg border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
           >
             取消
           </button>
@@ -127,7 +127,7 @@ export function StopInstanceModal() {
             type="button"
             onClick={handleConfirmStop}
             disabled={submitting}
-            className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg bg-rose-600 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-rose-700 disabled:opacity-60"
+            className="btn-press inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg bg-rose-600 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-rose-700 disabled:opacity-60"
           >
             {submitting ? (
               <>

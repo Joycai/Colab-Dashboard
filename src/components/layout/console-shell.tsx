@@ -1,5 +1,6 @@
 'use client';
 
+import { useEffect, useState } from 'react';
 import { X } from 'lucide-react';
 import { AuthModals } from '@/components/auth/auth-modals';
 import { CliDiagnosticsDrawer } from '@/components/cli/cli-diagnostics-drawer';
@@ -20,6 +21,22 @@ function ConsoleShellFrame({ children }: { children: React.ReactNode }) {
     clearNotice,
   } = useConsole();
 
+  type NoticeData = NonNullable<ReturnType<typeof useConsole>['notice']>;
+  const [renderedNotice, setRenderedNotice] = useState<NoticeData | null>(notice);
+
+  useEffect(() => {
+    if (notice) {
+      setRenderedNotice(notice);
+      return;
+    }
+    if (!renderedNotice) return;
+    // Fallback cleanup so hidden DOM is cleared even if transitionend doesn't fire (e.g. background tab)
+    const timer = setTimeout(() => {
+      setRenderedNotice(null);
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [notice, renderedNotice]);
+
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900">
       <Sidebar />
@@ -28,31 +45,41 @@ function ConsoleShellFrame({ children }: { children: React.ReactNode }) {
         <Topbar />
 
         <main className="mx-auto w-full max-w-6xl flex-1 space-y-6 px-4 py-6 sm:px-6">
-          {notice && (
-            <div
-              role="status"
-              className={`flex items-center justify-between gap-3 rounded-xl border px-4 py-2.5 text-xs font-medium ${
-                notice.type === 'success'
-                  ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
-                  : 'border-rose-200 bg-rose-50 text-rose-800'
-              }`}
-            >
-              <span>{notice.message}</span>
-              <button
-                type="button"
-                onClick={clearNotice}
-                aria-label="关闭通知"
-                className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded px-1.5 py-0.5 text-[11px] opacity-80 hover:opacity-100"
-              >
-                <X className="h-3.5 w-3.5" />
-                <span>关闭</span>
-              </button>
-            </div>
-          )}
-
           {children}
         </main>
       </div>
+
+      {renderedNotice && (
+        <div className="pointer-events-none fixed inset-x-0 top-4 z-40 flex justify-center px-4 lg:pl-64">
+          <div
+            role="status"
+            aria-live="polite"
+            aria-hidden={!notice}
+            data-open={notice ? 'true' : 'false'}
+            onTransitionEnd={(e) => {
+              if (e.target === e.currentTarget && e.propertyName === 'opacity' && !notice) {
+                setRenderedNotice(null);
+              }
+            }}
+            className={`console-notice flex w-full max-w-xl items-center justify-between gap-3 rounded-xl border px-4 py-2.5 text-xs font-medium shadow-lg ${
+              renderedNotice.type === 'success'
+                ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                : 'border-rose-200 bg-rose-50 text-rose-800'
+            }`}
+          >
+            <span>{renderedNotice.message}</span>
+            <button
+              type="button"
+              onClick={clearNotice}
+              aria-label="关闭通知"
+              className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded px-1.5 py-0.5 text-[11px] opacity-80 hover:opacity-100"
+            >
+              <X className="h-3.5 w-3.5" />
+              <span>关闭</span>
+            </button>
+          </div>
+        </div>
+      )}
 
       <CliDiagnosticsDrawer
         open={cliDrawerOpen}

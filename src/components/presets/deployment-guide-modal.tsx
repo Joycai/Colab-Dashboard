@@ -838,12 +838,12 @@ export function DeploymentGuideModal() {
                       >
                         {copiedKey === `step-${step.step}` ? (
                           <>
-                            <Check className="h-3 w-3 text-emerald-600" />
+                            <Check key="check" className="copy-icon-pop h-3 w-3 text-emerald-600" />
                             <span>已复制</span>
                           </>
                         ) : (
                           <>
-                            <Copy className="h-3 w-3" />
+                            <Copy key="copy" className="copy-icon-pop h-3 w-3" />
                             <span>复制命令</span>
                           </>
                         )}
@@ -875,12 +875,12 @@ export function DeploymentGuideModal() {
                     >
                       {copiedKey === 'python' ? (
                         <>
-                          <Check className="h-3 w-3 text-emerald-600" />
+                          <Check key="check" className="copy-icon-pop h-3 w-3 text-emerald-600" />
                           <span>已复制</span>
                         </>
                       ) : (
                         <>
-                          <Copy className="h-3 w-3" />
+                          <Copy key="copy" className="copy-icon-pop h-3 w-3" />
                           <span>复制脚本</span>
                         </>
                       )}
@@ -926,12 +926,12 @@ export function DeploymentGuideModal() {
                     >
                       {copiedKey === 'notebook' ? (
                         <>
-                          <Check className="h-3 w-3 text-emerald-600" />
+                          <Check key="check" className="copy-icon-pop h-3 w-3 text-emerald-600" />
                           <span>已复制 JSON</span>
                         </>
                       ) : (
                         <>
-                          <Copy className="h-3 w-3" />
+                          <Copy key="copy" className="copy-icon-pop h-3 w-3" />
                           <span>复制 .ipynb</span>
                         </>
                       )}

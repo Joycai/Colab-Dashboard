@@ -183,12 +183,12 @@ export function InstanceDetailModal({
                   >
                     {copiedUrl ? (
                       <>
-                        <Check className="h-3.5 w-3.5 text-emerald-600" />
+                        <Check key="check" className="copy-icon-pop h-3.5 w-3.5 text-emerald-600" />
                         <span>已复制链接</span>
                       </>
                     ) : (
                       <>
-                        <Copy className="h-3.5 w-3.5" />
+                        <Copy key="copy" className="copy-icon-pop h-3.5 w-3.5" />
                         <span>复制直连 URL</span>
                       </>
                     )}

@@ -3,7 +3,6 @@
 import { useState } from 'react';
 import {
   ChevronDown,
-  ChevronUp,
   Cpu,
   ExternalLink,
   HardDrive,
@@ -326,16 +325,16 @@ export function RuntimeBar({
         {runtime && runtime.logTail.length > 0 && (
           <button
             type="button"
+            aria-expanded={logsExpanded}
             onClick={() => setLogsExpanded((prev) => !prev)}
             className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-500 hover:text-slate-800"
           >
             <Terminal className="h-3.5 w-3.5" />
             <span>{logsExpanded ? '收起部署日志' : '查看部署日志'}</span>
-            {logsExpanded ? (
-              <ChevronUp className="h-3.5 w-3.5" />
-            ) : (
-              <ChevronDown className="h-3.5 w-3.5" />
-            )}
+            <ChevronDown
+              data-open={logsExpanded ? 'true' : 'false'}
+              className="disclosure-chevron h-3.5 w-3.5"
+            />
           </button>
         )}
       </div>
@@ -350,7 +349,7 @@ export function RuntimeBar({
       )}
 
       {logsExpanded && runtime && runtime.logTail.length > 0 && (
-        <pre className="mt-2.5 max-h-48 overflow-auto rounded-xl bg-slate-950 p-3 font-mono text-[11px] leading-relaxed text-slate-100">
+        <pre className="disclosure-panel mt-2.5 max-h-48 overflow-auto rounded-xl bg-slate-950 p-3 font-mono text-[11px] leading-relaxed text-slate-100">
           {runtime.logTail.join('\n')}
         </pre>
       )}

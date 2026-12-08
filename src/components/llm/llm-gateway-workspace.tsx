@@ -8,7 +8,6 @@ import {
   Check,
   CheckCircle2,
   ChevronDown,
-  ChevronUp,
   Copy,
   HardDrive,
   Link2,
@@ -665,19 +664,19 @@ export function LlmGatewayWorkspace() {
               <div>
                 <button
                   type="button"
+                  aria-expanded={showAdvanced}
                   onClick={() => setShowAdvanced((v) => !v)}
                   className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-600 hover:text-slate-900"
                 >
-                  {showAdvanced ? (
-                    <ChevronUp className="h-3.5 w-3.5" />
-                  ) : (
-                    <ChevronDown className="h-3.5 w-3.5" />
-                  )}
+                  <ChevronDown
+                    data-open={showAdvanced ? 'true' : 'false'}
+                    className="disclosure-chevron h-3.5 w-3.5"
+                  />
                   <span>高级引擎选项（精确文件 / MoE 卸载 / Bearer Key）</span>
                 </button>
 
                 {showAdvanced && (
-                  <div className="mt-2.5 space-y-2.5 rounded-xl border border-slate-200 bg-slate-50/70 p-3">
+                  <div className="disclosure-panel mt-2.5 space-y-2.5 rounded-xl border border-slate-200 bg-slate-50/70 p-3">
                     <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                       <div className="space-y-1">
                         <label
@@ -911,6 +910,7 @@ export function LlmGatewayWorkspace() {
                     <div>
                       <button
                         type="button"
+                        aria-expanded={showLogs}
                         onClick={() => setShowLogs((v) => !v)}
                         className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-600 hover:text-slate-900"
                       >
@@ -918,9 +918,13 @@ export function LlmGatewayWorkspace() {
                         <span>
                           {showLogs ? '隐藏远端部署日志' : `查看远端部署日志 (${snapshot.logTail.length} 行)`}
                         </span>
+                        <ChevronDown
+                          data-open={showLogs ? 'true' : 'false'}
+                          className="disclosure-chevron h-3.5 w-3.5"
+                        />
                       </button>
                       {showLogs && (
-                        <pre className="mt-2 max-h-48 overflow-auto rounded-lg bg-slate-900 p-2.5 font-mono text-[11px] leading-relaxed text-slate-100">
+                        <pre className="disclosure-panel mt-2 max-h-48 overflow-auto rounded-lg bg-slate-900 p-2.5 font-mono text-[11px] leading-relaxed text-slate-100">
                           {snapshot.logTail.join('\n')}
                         </pre>
                       )}
@@ -987,12 +991,12 @@ export function LlmGatewayWorkspace() {
                 >
                   {copiedKey === 'base-url' ? (
                     <>
-                      <Check className="h-3 w-3 text-emerald-600" />
+                      <Check key="check" className="copy-icon-pop h-3 w-3 text-emerald-600" />
                       <span>已复制</span>
                     </>
                   ) : (
                     <>
-                      <Copy className="h-3 w-3" />
+                      <Copy key="copy" className="copy-icon-pop h-3 w-3" />
                       <span>复制</span>
                     </>
                   )}
@@ -1016,9 +1020,9 @@ export function LlmGatewayWorkspace() {
                     title="复制 Model ID"
                   >
                     {copiedKey === 'model-id' ? (
-                      <Check className="h-3 w-3 text-emerald-600" />
+                      <Check key="check" className="copy-icon-pop h-3 w-3 text-emerald-600" />
                     ) : (
-                      <Copy className="h-3 w-3" />
+                      <Copy key="copy" className="copy-icon-pop h-3 w-3" />
                     )}
                   </button>
                 </div>
@@ -1044,9 +1048,9 @@ export function LlmGatewayWorkspace() {
                     title="复制 API Key"
                   >
                     {copiedKey === 'api-key' ? (
-                      <Check className="h-3 w-3 text-emerald-600" />
+                      <Check key="check" className="copy-icon-pop h-3 w-3 text-emerald-600" />
                     ) : (
-                      <Copy className="h-3 w-3" />
+                      <Copy key="copy" className="copy-icon-pop h-3 w-3" />
                     )}
                   </button>
                 </div>

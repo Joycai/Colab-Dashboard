@@ -100,7 +100,7 @@ export function DashboardOverview() {
           <button
             type="button"
             onClick={openCliDrawer}
-            className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-amber-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-amber-800"
+            className="btn-press inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-amber-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-amber-800"
           >
             <Settings2 className="h-3.5 w-3.5" />
             <span>打开 CLI 诊断</span>
@@ -123,7 +123,7 @@ export function DashboardOverview() {
           <button
             type="button"
             onClick={openLoginModal}
-            className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-slate-900 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-slate-800"
+            className="btn-press inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-slate-900 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-slate-800"
           >
             <LogIn className="h-3.5 w-3.5" />
             <span>
@@ -359,7 +359,7 @@ export function DashboardOverview() {
                 <button
                   type="button"
                   onClick={() => openLaunchModal(null)}
-                  className="inline-flex items-center gap-1 whitespace-nowrap rounded-lg bg-slate-900 px-2.5 py-1 text-xs font-medium text-white hover:bg-slate-800"
+                  className="btn-press inline-flex items-center gap-1 whitespace-nowrap rounded-lg bg-slate-900 px-2.5 py-1 text-xs font-medium text-white hover:bg-slate-800"
                 >
                   <Plus className="h-3.5 w-3.5" />
                   <span>新建实例</span>
@@ -426,7 +426,7 @@ export function DashboardOverview() {
                   <button
                     type="button"
                     onClick={() => openStopModal(inst)}
-                    className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-xs font-medium text-rose-700 hover:bg-rose-100"
+                    className="btn-press inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-xs font-medium text-rose-700 hover:bg-rose-100"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
                     <span>销毁</span>
@@ -495,7 +495,7 @@ export function DashboardOverview() {
                       onClick={() => openDeploymentGuide({ preset })}
                       title="配置与查看部署方案"
                       aria-label={`配置「${preset.name}」部署方案`}
-                      className="inline-flex items-center justify-center rounded-lg border border-slate-200 bg-slate-50 p-1.5 text-slate-700 hover:bg-slate-100"
+                      className="btn-press inline-flex items-center justify-center rounded-lg border border-slate-200 bg-slate-50 p-1.5 text-slate-700 hover:bg-slate-100"
                     >
                       <SlidersHorizontal className="h-3.5 w-3.5" />
                     </button>
@@ -504,7 +504,7 @@ export function DashboardOverview() {
                     type="button"
                     disabled={!canQueryUsage}
                     onClick={() => openLaunchModal(preset)}
-                    className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-800 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-45"
+                    className="btn-press inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-800 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-45"
                   >
                     <Play className="h-3 w-3" />
                     <span>启动</span>

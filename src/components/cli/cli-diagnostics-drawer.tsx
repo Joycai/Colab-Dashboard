@@ -186,7 +186,7 @@ export function CliDiagnosticsDrawer({
               type="button"
               onClick={handleRecheck}
               disabled={rechecking}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-60"
+              className="btn-press inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-60"
             >
               <RefreshCw
                 className={`h-3.5 w-3.5 ${rechecking ? 'animate-spin' : ''}`}
@@ -274,7 +274,7 @@ export function CliDiagnosticsDrawer({
               <button
                 type="submit"
                 disabled={saving}
-                className="rounded-lg bg-slate-900 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-slate-800 disabled:opacity-60"
+                className="btn-press rounded-lg bg-slate-900 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-slate-800 disabled:opacity-60"
               >
                 {saving ? '校验保存中…' : '保存并检测'}
               </button>
@@ -283,7 +283,7 @@ export function CliDiagnosticsDrawer({
                   type="button"
                   onClick={handleClearCustomPath}
                   disabled={saving}
-                  className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-60"
+                  className="btn-press inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-60"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
                   <span>清除自定义路径</span>
@@ -318,16 +318,16 @@ export function CliDiagnosticsDrawer({
                 <button
                   type="button"
                   onClick={() => handleCopy(item.key, item.cmd)}
-                  className="inline-flex shrink-0 items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100"
+                  className="btn-press inline-flex shrink-0 items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100"
                 >
                   {copiedKey === item.key ? (
                     <>
-                      <Check className="h-3.5 w-3.5 text-emerald-600" />
+                      <Check key="check" className="copy-icon-pop h-3.5 w-3.5 text-emerald-600" />
                       <span>已复制</span>
                     </>
                   ) : (
                     <>
-                      <Copy className="h-3.5 w-3.5" />
+                      <Copy key="copy" className="copy-icon-pop h-3.5 w-3.5" />
                       <span>复制</span>
                     </>
                   )}

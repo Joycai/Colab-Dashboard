@@ -96,7 +96,7 @@ export function Topbar() {
           <button
             type="button"
             onClick={openCliDrawer}
-            className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 lg:hidden"
+            className="btn-press inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 lg:hidden"
           >
             <CheckCircle2
               className={`h-3.5 w-3.5 ${
@@ -115,7 +115,7 @@ export function Topbar() {
               type="button"
               onClick={openLoginModal}
               disabled={cliStatus?.status !== 'ready'}
-              className="inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-sky-200 bg-sky-50 px-2.5 py-1 text-xs font-medium text-sky-700 hover:bg-sky-100 disabled:opacity-50 lg:hidden"
+              className="btn-press inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-sky-200 bg-sky-50 px-2.5 py-1 text-xs font-medium text-sky-700 hover:bg-sky-100 disabled:opacity-50 lg:hidden"
             >
               <UserX className="h-3.5 w-3.5" />
               <span>登录</span>
@@ -131,7 +131,7 @@ export function Topbar() {
             type="button"
             onClick={() => void refreshAll()}
             disabled={isRefreshing}
-            className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 shadow-2xs transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-60"
+            className="btn-press inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 shadow-2xs hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-60"
           >
             <RefreshCw
               className={`h-3.5 w-3.5 ${isRefreshing ? 'animate-spin' : ''}`}

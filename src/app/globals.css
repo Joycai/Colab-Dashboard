@@ -5,6 +5,12 @@
     "Hiragino Sans GB", "Microsoft YaHei", "Helvetica Neue", Arial, sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas,
     "Liberation Mono", "Courier New", monospace;
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+  --duration-press: 140ms;
+  --duration-ui: 200ms;
+  --duration-ui-exit: 150ms;
 }
 
 body {
@@ -24,9 +30,33 @@ pre,
   font-variant-numeric: tabular-nums;
 }
 
-/* Native top-layer modal scroll containment (Modern Web Guidance) */
+/* Native top-layer modal scroll containment & transitions */
+dialog {
+  opacity: 0;
+  transform: scale(0.97) translateY(4px);
+  transition:
+    opacity var(--duration-ui-exit) var(--ease-out),
+    transform var(--duration-ui-exit) var(--ease-out),
+    overlay var(--duration-ui-exit) allow-discrete,
+    display var(--duration-ui-exit) allow-discrete;
+}
+
 dialog:modal {
   overscroll-behavior: contain;
+  opacity: 1;
+  transform: scale(1) translateY(0);
+  transition:
+    opacity var(--duration-ui) var(--ease-out),
+    transform var(--duration-ui) var(--ease-out),
+    overlay var(--duration-ui) allow-discrete,
+    display var(--duration-ui) allow-discrete;
+}
+
+@starting-style {
+  dialog:modal {
+    opacity: 0;
+    transform: scale(0.97) translateY(4px);
+  }
 }
 
 dialog::backdrop {
@@ -34,4 +64,196 @@ dialog::backdrop {
   backdrop-filter: blur(2px);
   overflow: hidden;
   overscroll-behavior: contain;
+  opacity: 0;
+  transition:
+    opacity var(--duration-ui-exit) var(--ease-out),
+    overlay var(--duration-ui-exit) allow-discrete,
+    display var(--duration-ui-exit) allow-discrete;
+}
+
+dialog:modal::backdrop {
+  opacity: 1;
+  transition:
+    opacity var(--duration-ui) var(--ease-out),
+    overlay var(--duration-ui) allow-discrete,
+    display var(--duration-ui) allow-discrete;
+}
+
+@starting-style {
+  dialog:modal::backdrop {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  dialog,
+  dialog:modal {
+    transform: none;
+    transition:
+      opacity 120ms ease-out,
+      overlay 120ms allow-discrete,
+      display 120ms allow-discrete;
+  }
+
+  @starting-style {
+    dialog:modal {
+      opacity: 0;
+      transform: none;
+    }
+  }
+
+  dialog::backdrop,
+  dialog:modal::backdrop {
+    transition:
+      opacity 120ms ease-out,
+      overlay 120ms allow-discrete,
+      display 120ms allow-discrete;
+  }
+}
+
+/* Floating global notice banner with symmetric top-edge motion */
+.console-notice {
+  opacity: 0;
+  transform: translateY(calc(-100% - 1rem));
+  pointer-events: none;
+  visibility: hidden;
+  transition:
+    transform 160ms var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
+    opacity 160ms var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
+    visibility 0ms linear 160ms;
+}
+
+.console-notice[data-open="true"] {
+  opacity: 1;
+  transform: translateY(0);
+  pointer-events: auto;
+  visibility: visible;
+  transition:
+    transform 220ms var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
+    opacity 220ms var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
+    visibility 0ms linear 0ms;
+}
+
+@starting-style {
+  .console-notice[data-open="true"] {
+    opacity: 0;
+    transform: translateY(calc(-100% - 1rem));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .console-notice,
+  .console-notice[data-open="true"] {
+    transform: none;
+  }
+
+  .console-notice {
+    transition:
+      opacity 120ms ease-out,
+      visibility 0ms linear 120ms;
+  }
+
+  .console-notice[data-open="true"] {
+    transition:
+      opacity 120ms ease-out,
+      visibility 0ms linear 0ms;
+  }
+
+  @starting-style {
+    .console-notice[data-open="true"] {
+      opacity: 0;
+      transform: none;
+    }
+  }
+}
+
+/* Action button micro-press feedback */
+.btn-press {
+  transition-property: transform, color, background-color, border-color;
+  transition-duration: var(--duration-press, 140ms);
+  transition-timing-function: var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1));
+}
+
+.btn-press:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .btn-press:active:not(:disabled) {
+    transform: none;
+    opacity: 0.85;
+    transition-duration: 100ms;
+  }
+}
+
+/* Collapsible disclosure panels & chevron rotation */
+.disclosure-chevron {
+  transition: transform var(--duration-ui, 200ms) var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1));
+}
+
+.disclosure-chevron[data-open="true"] {
+  transform: rotate(180deg);
+}
+
+.disclosure-panel {
+  opacity: 1;
+  transform: translateY(0);
+  transition:
+    transform var(--duration-ui, 200ms) var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
+    opacity var(--duration-ui, 200ms) var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1));
+}
+
+@starting-style {
+  .disclosure-panel {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .disclosure-chevron {
+    transition-duration: 0ms;
+  }
+
+  .disclosure-panel {
+    transform: none;
+    transition: opacity 120ms ease-out;
+  }
+
+  @starting-style {
+    .disclosure-panel {
+      opacity: 0;
+      transform: none;
+    }
+  }
+}
+
+/* Copy-to-clipboard icon swap feedback */
+.copy-icon-pop {
+  opacity: 1;
+  transform: scale(1);
+  transition:
+    transform 150ms var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
+    opacity 150ms var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1));
+}
+
+@starting-style {
+  .copy-icon-pop {
+    opacity: 0;
+    transform: scale(0.85);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .copy-icon-pop {
+    transform: none;
+    transition: opacity 120ms ease-out;
+  }
+
+  @starting-style {
+    .copy-icon-pop {
+      opacity: 0;
+      transform: none;
+    }
+  }
 }

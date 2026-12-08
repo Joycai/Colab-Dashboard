@@ -155,7 +155,7 @@ export function PresetsView() {
             type="button"
             onClick={() => void refreshPresets()}
             disabled={presetsLoading}
-            className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+            className="btn-press inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
           >
             <RefreshCw
               className={`h-3.5 w-3.5 ${presetsLoading ? 'animate-spin' : ''}`}
@@ -166,7 +166,7 @@ export function PresetsView() {
           <button
             type="button"
             onClick={() => setEditor({ mode: 'create', preset: null })}
-            className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-800"
+            className="btn-press inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-800"
           >
             <Plus className="h-3.5 w-3.5" />
             <span>新建模板</span>
@@ -283,7 +283,7 @@ export function PresetsView() {
                         ? '使用此硬件预设启动新实例'
                         : '请先确保 Colab CLI 就绪并完成登录'
                     }
-                    className="inline-flex w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-lg bg-slate-900 px-3 py-2 text-xs font-medium text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-45"
+                    className="btn-press inline-flex w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-lg bg-slate-900 px-3 py-2 text-xs font-medium text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-45"
                   >
                     <Play className="h-3.5 w-3.5" />
                     <span>以此模板创建实例</span>
@@ -300,7 +300,7 @@ export function PresetsView() {
                       <button
                         type="button"
                         onClick={() => openDeploymentGuide({ preset })}
-                        className="inline-flex w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-100"
+                        className="btn-press inline-flex w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-100"
                       >
                         <SlidersHorizontal className="h-3.5 w-3.5" />
                         <span>配置与部署方案</span>
@@ -321,7 +321,7 @@ export function PresetsView() {
                     <button
                       type="button"
                       onClick={() => setEditor({ mode: 'edit', preset })}
-                      className="inline-flex items-center justify-center gap-1 whitespace-nowrap rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
+                      className="btn-press inline-flex items-center justify-center gap-1 whitespace-nowrap rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
                     >
                       <Pencil className="h-3 w-3" />
                       <span>编辑</span>
@@ -329,7 +329,7 @@ export function PresetsView() {
                     <button
                       type="button"
                       onClick={() => setEditor({ mode: 'duplicate', preset })}
-                      className="inline-flex items-center justify-center gap-1 whitespace-nowrap rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
+                      className="btn-press inline-flex items-center justify-center gap-1 whitespace-nowrap rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
                     >
                       <Copy className="h-3 w-3" />
                       <span>复制</span>
@@ -337,7 +337,7 @@ export function PresetsView() {
                     <button
                       type="button"
                       onClick={() => setDeleteTarget(preset)}
-                      className="inline-flex items-center justify-center gap-1 whitespace-nowrap rounded-lg border border-rose-200 bg-rose-50 px-2 py-1.5 text-[11px] font-medium text-rose-700 hover:bg-rose-100"
+                      className="btn-press inline-flex items-center justify-center gap-1 whitespace-nowrap rounded-lg border border-rose-200 bg-rose-50 px-2 py-1.5 text-[11px] font-medium text-rose-700 hover:bg-rose-100"
                     >
                       <Trash2 className="h-3 w-3" />
                       <span>删除</span>
@@ -390,7 +390,7 @@ export function PresetsView() {
               autoFocus
               disabled={deleting}
               onClick={() => setDeleteTarget(null)}
-              className="whitespace-nowrap rounded-lg border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+              className="btn-press whitespace-nowrap rounded-lg border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
             >
               取消
             </button>
@@ -398,7 +398,7 @@ export function PresetsView() {
               type="button"
               disabled={deleting}
               onClick={handleConfirmDelete}
-              className="whitespace-nowrap rounded-lg bg-rose-600 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-rose-700 disabled:opacity-60"
+              className="btn-press whitespace-nowrap rounded-lg bg-rose-600 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-rose-700 disabled:opacity-60"
             >
               {deleting ? '删除中…' : '确认删除'}
             </button>
