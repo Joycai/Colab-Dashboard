@@ -18,7 +18,7 @@ import { ApiClientError, apiRequest } from '@/lib/api-client';
 import type { ColabInstance } from '@/lib/schemas/instance';
 import type { InstancePreset } from '@/lib/schemas/preset';
 import type {
-  StudioModality,
+  StudioModelId,
   StudioRuntimeSnapshot,
   StudioTunnelStatus,
 } from '@/lib/schemas/studio';
@@ -26,7 +26,7 @@ import { useConsole } from '@/components/console-provider';
 import { DriveMountModal } from './drive-mount-modal';
 
 interface RuntimeBarProps {
-  activeModality: StudioModality;
+  activeModelId: StudioModelId;
   instances: ColabInstance[];
   selectedSession: string | null;
   onSelectSession: (sessionName: string) => void;
@@ -36,7 +36,7 @@ interface RuntimeBarProps {
 }
 
 export function RuntimeBar({
-  activeModality,
+  activeModelId,
   instances,
   selectedSession,
   onSelectSession,
@@ -53,9 +53,13 @@ export function RuntimeBar({
     null,
   );
 
-  const isImageModality = activeModality === 'image';
-  const targetModelId = isImageModality ? 'minimax-h3-image' : 'minimax-h3';
-  const targetModelLabel = isImageModality ? 'MiniMax-H3-Image' : 'MiniMax-H3';
+  const targetModelId = activeModelId;
+  const targetModelLabel =
+    targetModelId === 'qwen-image-edit-2511'
+      ? 'Qwen-Image-Edit-2511'
+      : targetModelId === 'minimax-h3-image'
+        ? 'MiniMax-H3-Image'
+        : 'MiniMax-H3';
 
   const selectedInstance =
     instances.find((item) => item.sessionName === selectedSession) ?? null;
@@ -83,6 +87,7 @@ export function RuntimeBar({
               : undefined,
           workflow: 'ref2va',
           turboMode: 'turbo-4step',
+          enableCharacterSwapLora: true,
           quantPreset: 'auto',
           promptEnhancer: 'none',
           attentionMode: 'sdpa-flash',

@@ -75,7 +75,7 @@ export function extractChoiceListFromObjectInfo(
   return [];
 }
 
-export async function uploadImageToComfy(
+export async function uploadMediaToComfy(
   baseUrl: string,
   input: { buffer: Buffer; filename: string; mimeType: string },
 ): Promise<string> {
@@ -91,7 +91,7 @@ export async function uploadImageToComfy(
   const resp = await fetch(`${baseUrl}/upload/image`, {
     method: 'POST',
     body: form,
-    signal: AbortSignal.timeout(30_000),
+    signal: AbortSignal.timeout(90_000),
     cache: 'no-store',
   });
 
@@ -99,7 +99,7 @@ export async function uploadImageToComfy(
     const text = await resp.text().catch(() => '');
     throw new ColabAdapterError(
       'CLI_EXEC_ERROR',
-      `上传参考图至 ComfyUI 失败（HTTP ${resp.status}）`,
+      `上传输入素材至 ComfyUI 失败（HTTP ${resp.status}）`,
       { details: redactSensitiveText(text) || undefined },
     );
   }
@@ -112,6 +112,13 @@ export async function uploadImageToComfy(
     throw new ColabAdapterError('CLI_EXEC_ERROR', 'ComfyUI 未返回上传文件名');
   }
   return data.subfolder ? `${data.subfolder}/${data.name}` : data.name;
+}
+
+export async function uploadImageToComfy(
+  baseUrl: string,
+  input: { buffer: Buffer; filename: string; mimeType: string },
+): Promise<string> {
+  return uploadMediaToComfy(baseUrl, input);
 }
 
 export async function queueComfyPrompt(

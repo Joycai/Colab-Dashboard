@@ -126,6 +126,10 @@ export function buildMiniMaxH3ImageComfyWorkflow(
   const imageInputPrefix = opts.imageInputPrefix ?? 'images.image_';
   const imageInputStartIndex = opts.imageInputStartIndex ?? 1;
 
+  const enabledLoras = (params.loras ?? []).filter(
+    (item) => item.enabled && item.strength > 0,
+  );
+
   const nodes: Record<
     string,
     { class_type: string; inputs: Record<string, unknown> }
@@ -137,12 +141,27 @@ export function buildMiniMaxH3ImageComfyWorkflow(
         weight_dtype: 'default',
       },
     },
-    '2': {
-      class_type: 'ModelSamplingAuraFlow',
+  };
+
+  let unetOutputNode = '1';
+  enabledLoras.forEach((lora, idx) => {
+    const loraNodeId = String(20 + idx);
+    nodes[loraNodeId] = {
+      class_type: 'LoraLoaderModelOnly',
       inputs: {
-        model: ['1', 0],
-        shift: params.shift,
+        model: [unetOutputNode, 0],
+        lora_name: lora.name,
+        strength_model: lora.strength,
       },
+    };
+    unetOutputNode = loraNodeId;
+  });
+
+  nodes['2'] = {
+    class_type: 'ModelSamplingAuraFlow',
+    inputs: {
+      model: [unetOutputNode, 0],
+      shift: params.shift,
     },
   };
 

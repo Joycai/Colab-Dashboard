@@ -1,15 +1,21 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Clapperboard, ImageIcon, Layers } from 'lucide-react';
+import { Clapperboard, ImageIcon, Layers, Shirt } from 'lucide-react';
 import { apiRequest } from '@/lib/api-client';
 import type {
   PublicStudioJob,
   StudioCatalogResponse,
   StudioModality,
+  StudioModelId,
   StudioRuntimeSnapshot,
 } from '@/lib/schemas/studio';
 import { useConsole } from '@/components/console-provider';
+import {
+  CharacterStudioForm,
+  type CharacterStudioFormDraft,
+  createDefaultCharacterStudioDraft,
+} from '@/components/studio/forms/character-studio-form';
 import {
   createDefaultMiniMaxH3Draft,
   MiniMaxH3Form,
@@ -44,11 +50,15 @@ export function StudioWorkspace() {
   const [imageDraft, setImageDraft] = useState<MiniMaxH3ImageFormDraft>(() =>
     createDefaultMiniMaxH3ImageDraft(),
   );
+  const [characterDraft, setCharacterDraft] =
+    useState<CharacterStudioFormDraft>(() =>
+      createDefaultCharacterStudioDraft(),
+    );
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const mod = new URLSearchParams(window.location.search).get('modality');
-    if (mod === 'image' || mod === 'video') {
+    if (mod === 'image' || mod === 'video' || mod === 'character') {
       setActiveModality(mod);
     }
   }, []);
@@ -141,21 +151,59 @@ export function StudioWorkspace() {
   const handleReuseParams = (job: PublicStudioJob) => {
     const assetById = new Map(job.inputAssets.map((a) => [a.id, a]));
     setActiveModality(job.modality);
-    if (job.params.modelId === 'minimax-h3-image') {
+    if (job.params.modelId === 'qwen-image-edit-2511') {
       const p = job.params;
-      setImageDraft({
-        mode: p.mode,
+      setCharacterDraft((prev) => ({
+        ...prev,
+        engine: 'qwen-image-edit-2511',
+        task: p.mode,
         prompt: p.prompt,
         width: p.width,
         height: p.height,
         steps: p.steps,
+        cfg: p.cfg,
         shift: p.shift,
         attentionMode: p.attentionMode,
         seedText: typeof p.seed === 'number' ? String(p.seed) : '',
         refAssets: p.refAssetIds
           .map((id) => assetById.get(id))
           .filter((a): a is NonNullable<typeof a> => Boolean(a)),
-      });
+        qwenLoras: p.loras,
+      }));
+    } else if (job.params.modelId === 'minimax-h3-image') {
+      const p = job.params;
+      if (job.modality === 'character') {
+        setCharacterDraft((prev) => ({
+          ...prev,
+          engine: 'minimax-h3-image',
+          task: p.characterTask ?? 'outfit-swap',
+          prompt: p.prompt,
+          width: p.width,
+          height: p.height,
+          steps: p.steps,
+          shift: p.shift,
+          attentionMode: p.attentionMode,
+          seedText: typeof p.seed === 'number' ? String(p.seed) : '',
+          refAssets: p.refAssetIds
+            .map((id) => assetById.get(id))
+            .filter((a): a is NonNullable<typeof a> => Boolean(a)),
+          minimaxLoras: p.loras ?? [],
+        }));
+      } else {
+        setImageDraft({
+          mode: p.mode,
+          prompt: p.prompt,
+          width: p.width,
+          height: p.height,
+          steps: p.steps,
+          shift: p.shift,
+          attentionMode: p.attentionMode,
+          seedText: typeof p.seed === 'number' ? String(p.seed) : '',
+          refAssets: p.refAssetIds
+            .map((id) => assetById.get(id))
+            .filter((a): a is NonNullable<typeof a> => Boolean(a)),
+        });
+      }
     } else {
       const p = job.params;
       setDraft({
@@ -172,6 +220,12 @@ export function StudioWorkspace() {
         refAssets: p.refAssetIds
           .map((id) => assetById.get(id))
           .filter((a): a is NonNullable<typeof a> => Boolean(a)),
+        refVideoAssets: (p.refVideoAssetIds ?? [])
+          .map((id) => assetById.get(id))
+          .filter((a): a is NonNullable<typeof a> => Boolean(a)),
+        keepRefVideoAudio: Boolean(p.keepRefVideoAudio),
+        enableCharacterSwapLora: Boolean(p.enableCharacterSwapLora),
+        characterSwapLoraStrength: p.characterSwapLoraStrength ?? 1.0,
         firstFrameAsset: p.firstFrameAssetId
           ? (assetById.get(p.firstFrameAssetId) ?? null)
           : null,
@@ -180,8 +234,15 @@ export function StudioWorkspace() {
           : null,
       });
     }
-    notify({ type: 'success', message: '已将历史任务参数与参考图填入左侧表单。' });
+    notify({ type: 'success', message: '已将历史任务参数与参考素材填入左侧表单。' });
   };
+
+  const activeModelId: StudioModelId =
+    activeModality === 'video'
+      ? 'minimax-h3'
+      : activeModality === 'image'
+        ? 'minimax-h3-image'
+        : characterDraft.engine;
 
   const workspaces = catalog?.workspaces ?? [
     {
@@ -198,6 +259,13 @@ export function StudioWorkspace() {
       description: 'MiniMax-H3-Image 4K 生图与多图编辑',
       defaultModelId: 'minimax-h3-image' as const,
     },
+    {
+      modality: 'character' as const,
+      label: '换人 / 换装 / 一致性',
+      status: 'ready' as const,
+      description: 'Qwen-Image-Edit-2511 + MiniMax-H3-Image 双引擎专项工作台',
+      defaultModelId: 'qwen-image-edit-2511' as const,
+    },
   ];
 
   return (
@@ -207,7 +275,12 @@ export function StudioWorkspace() {
         <div className="flex flex-wrap items-center gap-2">
           {workspaces.map((ws) => {
             const active = activeModality === ws.modality;
-            const Icon = ws.modality === 'video' ? Clapperboard : ImageIcon;
+            const Icon =
+              ws.modality === 'video'
+                ? Clapperboard
+                : ws.modality === 'image'
+                  ? ImageIcon
+                  : Shirt;
             return (
               <button
                 key={ws.modality}
@@ -233,9 +306,11 @@ export function StudioWorkspace() {
                   }`}
                 >
                   {ws.status === 'ready'
-                    ? ws.defaultModelId === 'minimax-h3-image'
-                      ? 'MiniMax-H3-Image'
-                      : 'MiniMax-H3'
+                    ? ws.defaultModelId === 'qwen-image-edit-2511'
+                      ? 'Qwen-2511 / H3'
+                      : ws.defaultModelId === 'minimax-h3-image'
+                        ? 'MiniMax-H3-Image'
+                        : 'MiniMax-H3'
                     : '扩展位'}
                 </span>
               </button>
@@ -251,7 +326,7 @@ export function StudioWorkspace() {
 
       {/* Shared Colab Runtime & Tunnel Bar */}
       <RuntimeBar
-        activeModality={activeModality}
+        activeModelId={activeModelId}
         instances={instances}
         selectedSession={preferredSession}
         onSelectSession={(name) => setSelectedSession(name)}
@@ -262,7 +337,23 @@ export function StudioWorkspace() {
 
       <div className="grid gap-5 lg:grid-cols-12 lg:items-start">
         <div className="lg:col-span-5">
-          {activeModality === 'image' ? (
+          {activeModality === 'character' ? (
+            <CharacterStudioForm
+              draft={characterDraft}
+              onChange={setCharacterDraft}
+              sessionName={preferredSession}
+              gpuModel={selectedInstance?.acceleratorModel ?? null}
+              comfyReady={Boolean(runtime?.comfyReady)}
+              isMock={cliStatus?.mode === 'mock'}
+              availableLoras={runtime?.availableModels?.loras ?? []}
+              onJobCreated={(created) => {
+                setJobs((prev) => [
+                  created,
+                  ...prev.filter((item) => item.id !== created.id),
+                ]);
+              }}
+            />
+          ) : activeModality === 'image' ? (
             <MiniMaxH3ImageForm
               draft={imageDraft}
               onChange={setImageDraft}
@@ -285,6 +376,7 @@ export function StudioWorkspace() {
               gpuModel={selectedInstance?.acceleratorModel ?? null}
               comfyReady={Boolean(runtime?.comfyReady)}
               isMock={cliStatus?.mode === 'mock'}
+              availableLoras={runtime?.availableModels?.loras ?? []}
               onJobCreated={(created) => {
                 setJobs((prev) => [
                   created,

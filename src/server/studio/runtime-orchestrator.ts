@@ -1,9 +1,12 @@
 import 'server-only';
 import {
   DEFAULT_DRIVE_MODEL_DIR,
+  DEFAULT_MINIMAX_H3_DEPLOYMENT,
   DEFAULT_MINIMAX_H3_IMAGE_DRIVE_MODEL_DIR,
+  DEFAULT_QWEN_EDIT_2511_DRIVE_MODEL_DIR,
   type MiniMaxH3DeploymentConfig,
   type MiniMaxH3ImageDeploymentConfig,
+  type QwenImageEdit2511DeploymentConfig,
 } from '@/lib/schemas/deployment';
 import type {
   StudioModelId,
@@ -18,6 +21,10 @@ import {
   getMiniMaxH3ImageGpuProfile,
   resolveMiniMaxH3ImageFiles,
 } from '@/lib/deployments/minimax-h3-image';
+import {
+  getQwenEdit2511GpuProfile,
+  resolveQwenEdit2511Files,
+} from '@/lib/deployments/qwen-image-edit-2511';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
@@ -92,9 +99,11 @@ function appendLogLines(state: PrepareJobState, chunkText: string): void {
       state.progressPercent = 30;
     } else if (line.includes('==> 3/5')) {
       state.stageText =
-        state.modelId === 'minimax-h3-image'
-          ? '3/5 安装最新版 ComfyUI 与 MiniMax-H3-Image 节点'
-          : '3/5 安装 ComfyUI 与 MiniMax-H3 节点组件';
+        state.modelId === 'qwen-image-edit-2511'
+          ? '3/5 安装最新版 ComfyUI 与 Qwen-Image-Edit 节点'
+          : state.modelId === 'minimax-h3-image'
+            ? '3/5 安装最新版 ComfyUI 与 MiniMax-H3-Image 节点'
+            : '3/5 安装 ComfyUI 与 MiniMax-H3 节点组件';
       state.progressPercent = 50;
     } else if (line.includes('==> 4/5')) {
       state.stageText = '4/5 下载或同步量化权重文件';
@@ -118,9 +127,12 @@ function buildStudioPrepareScript(
   gpuModel: string | null,
 ): string {
   const isImage = input.modelId === 'minimax-h3-image';
-  const profile = isImage
-    ? getMiniMaxH3ImageGpuProfile(gpuModel)
-    : getMiniMaxH3GpuProfile(gpuModel);
+  const isQwenEdit = input.modelId === 'qwen-image-edit-2511';
+  const profile = isQwenEdit
+    ? getQwenEdit2511GpuProfile(gpuModel)
+    : isImage
+      ? getMiniMaxH3ImageGpuProfile(gpuModel)
+      : getMiniMaxH3GpuProfile(gpuModel);
 
   let combinedFiles: Array<{
     repoId: string;
@@ -128,10 +140,31 @@ function buildStudioPrepareScript(
     comfySubdir: string;
     filename: string;
     role: string;
+    fallbackPattern?: string;
   }>;
   let effectiveDriveCacheMode: 'nvme-sync' | 'drive-symlink';
 
-  if (isImage) {
+  if (isQwenEdit) {
+    const qwenCfg: QwenImageEdit2511DeploymentConfig = {
+      templateId: 'qwen-image-edit-2511',
+      defaultTask: 'outfit-swap',
+      quantPreset: input.qwenQuantPreset ?? 'auto',
+      enableLightningLora: input.enableLightningLora ?? true,
+      enableHeadSwapLora: input.enableHeadSwapLora ?? true,
+      enableMultiAngleLora: input.enableMultiAngleLora ?? true,
+      enableExtractOutfitLora: input.enableExtractOutfitLora ?? true,
+      driveModelDir:
+        input.driveModelDir ?? DEFAULT_QWEN_EDIT_2511_DRIVE_MODEL_DIR,
+      driveCacheMode: input.useDriveCache
+        ? (input.driveCacheMode ?? profile.recommendedDriveMode)
+        : 'nvme-sync',
+      attentionMode: input.attentionMode,
+      enableHfTransfer: true,
+      exposureMode: 'ssh-tunnel',
+    };
+    effectiveDriveCacheMode = qwenCfg.driveCacheMode;
+    combinedFiles = resolveQwenEdit2511Files(profile.gpuModel, qwenCfg);
+  } else if (isImage) {
     const imageCfg: MiniMaxH3ImageDeploymentConfig = {
       templateId: 'minimax-h3-image',
       workflow: 't2i',
@@ -159,6 +192,7 @@ function buildStudioPrepareScript(
         ? (input.driveCacheMode ?? profile.recommendedDriveMode)
         : 'nvme-sync',
       turboMode: input.turboMode,
+      enableCharacterSwapLora: input.enableCharacterSwapLora ?? true,
       attentionMode: input.attentionMode,
       enableAdaptiveCache: false,
       enableClipCache: false,
@@ -191,6 +225,7 @@ function buildStudioPrepareScript(
       comfy_subdir: item.comfySubdir,
       filename: item.filename,
       role: item.role,
+      fallback_pattern: item.fallbackPattern ?? null,
     })),
     null,
     2,
@@ -206,12 +241,16 @@ function buildStudioPrepareScript(
     '/content/extra_model_paths.yaml',
   ];
 
-  const defaultDriveDir = isImage
-    ? DEFAULT_MINIMAX_H3_IMAGE_DRIVE_MODEL_DIR
-    : DEFAULT_DRIVE_MODEL_DIR;
-  const localCacheDir = isImage
-    ? '/content/cache/minimax-h3-image'
-    : '/content/cache/minimax-h3';
+  const defaultDriveDir = isQwenEdit
+    ? DEFAULT_QWEN_EDIT_2511_DRIVE_MODEL_DIR
+    : isImage
+      ? DEFAULT_MINIMAX_H3_IMAGE_DRIVE_MODEL_DIR
+      : DEFAULT_DRIVE_MODEL_DIR;
+  const localCacheDir = isQwenEdit
+    ? '/content/cache/qwen-image-edit-2511'
+    : isImage
+      ? '/content/cache/minimax-h3-image'
+      : '/content/cache/minimax-h3';
 
   const storageBaseDir = input.useDriveCache
     ? (input.driveModelDir ?? defaultDriveDir)
@@ -225,6 +264,7 @@ function buildStudioPrepareScript(
   return `#!/usr/bin/env python3
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -288,8 +328,8 @@ def install_comfyui():
             for item in tmp_input.iterdir():
                 shutil.move(str(item), str(comfy_path / "input" / item.name))
             shutil.rmtree(tmp_input, ignore_errors=True)
-    elif MODEL_ID == "minimax-h3-image":
-        print("[UPDATE] 更新 ComfyUI 以确保包含原生 MiniMaxH3ImageConditioning 节点", flush=True)
+    elif MODEL_ID in ("minimax-h3-image", "qwen-image-edit-2511"):
+        print(f"[UPDATE] 更新 ComfyUI 以确保包含原生 {MODEL_ID} 节点", flush=True)
         run(["git", "-C", COMFY_DIR, "pull", "--ff-only"], check=False)
     else:
         print("[SKIP] ComfyUI 仓库已存在", flush=True)
@@ -316,7 +356,10 @@ def sync_weights():
     print(f"==> 4/5 下载或同步 {MODEL_ID} 权重文件", flush=True)
     os.environ["HF_HUB_ENABLE_HF_TRANSFER"] = "1"
     os.environ["HF_XET_HIGH_PERFORMANCE"] = "1"
-    from huggingface_hub import hf_hub_download  # type: ignore
+    from huggingface_hub import HfApi, hf_hub_download  # type: ignore
+
+    raw_stage_dir = Path(DRIVE_MODEL_DIR) / "_hf_stage"
+    raw_stage_dir.mkdir(parents=True, exist_ok=True)
 
     for entry in WEIGHT_MANIFEST:
         subdir_path = Path(DRIVE_MODEL_DIR) / entry["comfy_subdir"]
@@ -336,12 +379,32 @@ def sync_weights():
             if target_file.exists() and target_file.stat().st_size > 1_048_576:
                 continue
         print(f"[DOWNLOAD] {entry['role']}: {entry['hf_path']}", flush=True)
-        hf_hub_download(
-            repo_id=entry["repo_id"],
-            filename=entry["hf_path"],
-            local_dir=DRIVE_MODEL_DIR,
-            local_dir_use_symlinks=False,
-        )
+        try:
+            dl = hf_hub_download(
+                repo_id=entry["repo_id"],
+                filename=entry["hf_path"],
+                local_dir=str(raw_stage_dir),
+                local_dir_use_symlinks=False,
+            )
+        except Exception as first_exc:
+            pat = entry.get("fallback_pattern")
+            if not pat:
+                raise first_exc
+            hits = [f for f in HfApi().list_repo_files(entry["repo_id"]) if re.search(pat, f, re.IGNORECASE)]
+            if not hits:
+                raise first_exc
+            print(f"[FALLBACK HIT] {entry['repo_id']}/{hits[0]}", flush=True)
+            dl = hf_hub_download(
+                repo_id=entry["repo_id"],
+                filename=hits[0],
+                local_dir=str(raw_stage_dir),
+                local_dir_use_symlinks=False,
+            )
+        dl_path = Path(dl)
+        if dl_path.resolve() != target_file.resolve():
+            shutil.move(str(dl_path), str(target_file))
+
+    shutil.rmtree(raw_stage_dir, ignore_errors=True)
 
     if USE_DRIVE_CACHE and DRIVE_CACHE_MODE == "nvme-sync":
         print(f"[RSYNC] Drive -> NVMe ({ACTIVE_MODEL_DIR})...", flush=True)
@@ -349,7 +412,7 @@ def sync_weights():
         run(["rsync", "-ah", f"{DRIVE_MODEL_DIR}/", f"{ACTIVE_MODEL_DIR}/"])
 
     yaml_lines = []
-    if Path("/content/cache/minimax-h3").exists() or (MODEL_ID == "minimax-h3"):
+    if Path("/content/cache/minimax-h3").exists() or MODEL_ID == "minimax-h3":
         v_base = ACTIVE_MODEL_DIR if MODEL_ID == "minimax-h3" else "/content/cache/minimax-h3"
         yaml_lines.extend([
             "colab_studio_minimax_h3:",
@@ -369,7 +432,7 @@ def sync_weights():
             "  loras: loras",
         ])
 
-    if Path("/content/cache/minimax-h3-image").exists() or (MODEL_ID == "minimax-h3-image"):
+    if Path("/content/cache/minimax-h3-image").exists() or MODEL_ID == "minimax-h3-image":
         i_base = ACTIVE_MODEL_DIR if MODEL_ID == "minimax-h3-image" else "/content/cache/minimax-h3-image"
         yaml_lines.extend([
             "colab_studio_minimax_h3_image:",
@@ -377,6 +440,7 @@ def sync_weights():
             "  diffusion_models: diffusion_models",
             "  text_encoders: text_encoders",
             "  vae: vae",
+            "  loras: loras",
         ])
     elif Path("/content/drive/MyDrive/colab-models/minimax-h3-image").exists():
         yaml_lines.extend([
@@ -385,6 +449,27 @@ def sync_weights():
             "  diffusion_models: diffusion_models",
             "  text_encoders: text_encoders",
             "  vae: vae",
+            "  loras: loras",
+        ])
+
+    if Path("/content/cache/qwen-image-edit-2511").exists() or MODEL_ID == "qwen-image-edit-2511":
+        q_base = ACTIVE_MODEL_DIR if MODEL_ID == "qwen-image-edit-2511" else "/content/cache/qwen-image-edit-2511"
+        yaml_lines.extend([
+            "colab_studio_qwen_edit_2511:",
+            f"  base_path: {q_base}",
+            "  diffusion_models: diffusion_models",
+            "  text_encoders: text_encoders",
+            "  vae: vae",
+            "  loras: loras",
+        ])
+    elif Path("/content/drive/MyDrive/colab-models/qwen-image-edit-2511").exists():
+        yaml_lines.extend([
+            "colab_studio_qwen_edit_2511:",
+            "  base_path: /content/drive/MyDrive/colab-models/qwen-image-edit-2511",
+            "  diffusion_models: diffusion_models",
+            "  text_encoders: text_encoders",
+            "  vae: vae",
+            "  loras: loras",
         ])
 
     Path("/content/extra_model_paths.yaml").write_text("\\n".join(yaml_lines) + "\\n", encoding="utf-8")
@@ -473,7 +558,7 @@ export async function startPrepareRuntime(
     stageText: '正在准备执行环境…',
     progressPercent: 5,
     logLines: [
-      `[STUDIO] 启动实例 ${input.sessionName} 的 ${input.modelId === 'minimax-h3-image' ? 'MiniMax-H3-Image' : 'MiniMax-H3'} 运行时初始化`,
+      `[STUDIO] 启动实例 ${input.sessionName} 的 ${input.modelId === 'qwen-image-edit-2511' ? 'Qwen-Image-Edit-2511' : input.modelId === 'minimax-h3-image' ? 'MiniMax-H3-Image' : 'MiniMax-H3'} 运行时初始化`,
     ],
     child: null,
     mockTimer: null,
@@ -487,7 +572,11 @@ export async function startPrepareRuntime(
       markSessionDriveMounted(input.sessionName, true);
     }
     const modelLabel =
-      input.modelId === 'minimax-h3-image' ? 'MiniMax-H3-Image' : 'MiniMax-H3';
+      input.modelId === 'qwen-image-edit-2511'
+        ? 'Qwen-Image-Edit-2511'
+        : input.modelId === 'minimax-h3-image'
+          ? 'MiniMax-H3-Image'
+          : 'MiniMax-H3';
     const stages = [
       { pct: 20, msg: '==> 1/5 检查 GPU 与磁盘状态 (Mock A100)' },
       { pct: 40, msg: '==> 2/5 校验权重存储模式' },
@@ -637,9 +726,13 @@ export async function getRuntimeSnapshot(
   let availableModels: StudioRuntimeSnapshot['availableModels'] = null;
   if (comfyUrl) {
     if (envCfg.cliMode === 'mock') {
-      const videoFiles = resolveMiniMaxH3Files(prep?.gpuModel ?? 'A100');
+      const videoFiles = resolveMiniMaxH3Files(prep?.gpuModel ?? 'A100', {
+        ...DEFAULT_MINIMAX_H3_DEPLOYMENT,
+        enableCharacterSwapLora: true,
+      });
       const imageFiles = resolveMiniMaxH3ImageFiles(prep?.gpuModel ?? 'A100');
-      const allFiles = [...videoFiles, ...imageFiles];
+      const qwenFiles = resolveQwenEdit2511Files(prep?.gpuModel ?? 'L4');
+      const allFiles = [...videoFiles, ...imageFiles, ...qwenFiles];
       const uniq = (arr: string[]) => Array.from(new Set(arr));
       availableModels = {
         unets: uniq(
@@ -658,7 +751,7 @@ export async function getRuntimeSnapshot(
             .map((f) => f.filename),
         ),
         loras: uniq(
-          videoFiles
+          allFiles
             .filter((f) => f.comfySubdir === 'loras')
             .map((f) => f.filename),
         ),

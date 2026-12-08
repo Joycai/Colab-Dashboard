@@ -586,6 +586,7 @@ def sync_weights_with_drive():
         "  diffusion_models: diffusion_models",
         "  text_encoders: text_encoders",
         "  vae: vae",
+        "  loras: loras",
     ]
     if Path("/content/cache/minimax-h3").exists() or Path(SHARED_VIDEO_DRIVE_DIR).exists():
         video_base = "/content/cache/minimax-h3" if Path("/content/cache/minimax-h3").exists() else SHARED_VIDEO_DRIVE_DIR
@@ -761,7 +762,7 @@ export function generateMiniMaxH3ImageNotebook(
     '    subprocess.run(["rsync", "-ah", "--info=progress2", f"{DRIVE_MODEL_DIR}/", f"{ACTIVE_MODEL_DIR}/"], check=True)\n',
     '\n',
     'Path("/content/extra_model_paths.yaml").write_text(\n',
-    '    f"colab_drive_minimax_h3_image:\\n  base_path: {ACTIVE_MODEL_DIR}\\n  diffusion_models: diffusion_models\\n  text_encoders: text_encoders\\n  vae: vae\\n",\n',
+    '    f"colab_drive_minimax_h3_image:\\n  base_path: {ACTIVE_MODEL_DIR}\\n  diffusion_models: diffusion_models\\n  text_encoders: text_encoders\\n  vae: vae\\n  loras: loras\\n",\n',
     '    encoding="utf-8",\n',
     ')\n',
     '!cat /content/extra_model_paths.yaml\n',

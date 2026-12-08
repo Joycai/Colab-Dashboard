@@ -211,6 +211,7 @@ export function MiniMaxH3ImageForm({
         : {}),
       refAssetIds:
         draft.mode === 'edit' ? draft.refAssets.map((a) => a.id) : [],
+      loras: [],
     };
 
     setSubmitting(true);

@@ -28,15 +28,15 @@
 ### Next.js 应用结构（Plan 001 / Plan 002 / Plan 003 / Plan 004 已落地）
 
 - `src/app/`：Next.js App Router 页面与 Route Handlers（`src/app/api/**`、`/studio` 创作工坊、`/llm` LLM OpenAI API 网关）。
-- `src/components/`：按功能域划分的 React UI 组件（CLI 状态、认证面板、算力卡片、运行实例列表、预设与 MiniMax-H3 / MiniMax-H3-Image / HF GGUF LLM 部署模板工作台、`studio/` 多模态视频与生图工作台、`llm/` OpenAI API 网关控制台）。
+- `src/components/`：按功能域划分的 React UI 组件（CLI 状态、认证面板、算力卡片、运行实例列表、预设与 MiniMax-H3 / MiniMax-H3-Image / Qwen-Image-Edit-2511 / HF GGUF LLM 部署模板工作台、`studio/` 多模态视频、生图与换人换装一致性工作台、`llm/` OpenAI API 网关控制台）。
 - `src/server/colab/`：Google Colab CLI 二进制探测、子进程执行、输出脱敏与解析适配器（`real` / `mock`）。
-- `src/server/presets/`：本地预配置实例模板的原子化 JSON 持久化存储（含内置 `MiniMax-H3`、`MiniMax-H3-Image` 与 `HF GGUF LLM` 部署模板增量播种）。
+- `src/server/presets/`：本地预配置实例模板的原子化 JSON 持久化存储（含内置 `MiniMax-H3`、`MiniMax-H3-Image`、`Qwen-Image-Edit-2511` 与 `HF GGUF LLM` 部署模板增量播种）。
 - `src/server/studio/`：多模态创作工坊服务端底座（`.local-data/studio/` 资产与任务存储、受管 `127.0.0.1` SSH 隧道、交互式 `colab drivemount`、一键部署编排、ComfyUI 客户端、任务调度与 Mock 引擎）。
 - `src/server/llm/`：HF GGUF LLM 服务端托管网关（`llama-server` CUDA 一键部署编排、受管 `127.0.0.1:<port>/v1` SSH 隧道、`/health` 与 `/v1/models` 探测、对话冒烟测试）。
 - `src/server/config/`：服务端环境变量解析、自定义 CLI 路径配置与 Origin 安全校验。
 - `src/lib/schemas/`：前后端共享的 Zod 校验契约与 TypeScript 类型定义（含多部署模板 `deployment.ts`、创作工坊 `studio.ts`、LLM 网关 `llm.ts` 与实例启动显卡覆盖契约）。
-- `src/lib/deployments/`：内置部署模板矩阵与脚本/Notebook 生成器（`minimax-h3.ts`、`minimax-h3-image.ts` 与 `hf-gguf-llm.ts`）。
-- `src/lib/studio/`：多模态工作台插件注册表（`registry.ts`）与模型工作流构建器（`models/minimax-h3.ts`、`models/minimax-h3-image.ts`）。
+- `src/lib/deployments/`：内置部署模板矩阵与脚本/Notebook 生成器（`minimax-h3.ts`、`minimax-h3-image.ts`、`qwen-image-edit-2511.ts` 与 `hf-gguf-llm.ts`）。
+- `src/lib/studio/`：多模态工作台插件注册表（`registry.ts`）与模型工作流构建器（`models/minimax-h3.ts`、`models/minimax-h3-image.ts`、`models/qwen-image-edit-2511.ts`）。
 - `tests/`：单元测试、API 路由测试与 CLI 输出 fixture（`tests/fixtures/colab-cli/`）。
 
 ## 核心工程不变量（Hard Invariants）

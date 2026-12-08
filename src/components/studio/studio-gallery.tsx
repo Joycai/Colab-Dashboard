@@ -159,6 +159,7 @@ export function StudioGallery({
                 { id: 'all', label: '全部' },
                 { id: 'video', label: '视频' },
                 { id: 'image', label: '图片' },
+                { id: 'character', label: '换人换装' },
               ] as const
             ).map((tab) => (
               <button
@@ -239,9 +240,11 @@ export function StudioGallery({
                         )}
 
                         <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase text-slate-700">
-                          {job.params.modelId === 'minimax-h3-image'
-                            ? `${job.params.mode} · ${job.params.steps} 步 · shift ${job.params.shift}`
-                            : `${job.params.mode} · ${job.params.turboMode}`}
+                          {job.params.modelId === 'qwen-image-edit-2511'
+                            ? `Qwen-2511 · ${job.params.mode} · ${job.params.steps} 步`
+                            : job.params.modelId === 'minimax-h3-image'
+                              ? `H3-Image · ${job.params.mode} · ${job.params.steps} 步`
+                              : `${job.params.mode} · ${job.params.turboMode}${job.params.enableCharacterSwapLora ? ' · Swap-LoRA' : ''}`}
                         </span>
                         <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] text-slate-600">
                           {job.params.width === 0 && job.params.height === 0
@@ -284,6 +287,11 @@ export function StudioGallery({
                             rel="noopener noreferrer"
                             className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] text-slate-600 hover:bg-slate-100"
                           >
+                            {asset.kind === 'video' ? (
+                              <Film className="h-2.5 w-2.5 text-indigo-600" />
+                            ) : (
+                              <ImageIcon className="h-2.5 w-2.5 text-slate-500" />
+                            )}
                             <span>#{idx + 1}</span>
                             <span className="max-w-[100px] truncate">
                               {asset.filename}

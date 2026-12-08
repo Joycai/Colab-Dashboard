@@ -76,6 +76,10 @@ describe('Studio asset & job store', () => {
           refImageSize: 'match',
           cfg: 4.5,
           refAssetIds: [inputAsset.id],
+          refVideoAssetIds: [],
+          keepRefVideoAudio: false,
+          enableCharacterSwapLora: false,
+          characterSwapLoraStrength: 1.0,
         },
         inputAssetIds: [inputAsset.id],
         outputAssetIds: [],
@@ -108,5 +112,34 @@ describe('Studio asset & job store', () => {
 
     expect(await getAssetWithAbsolutePath(outputAsset.id, tempDir)).toBeNull();
     expect(await getAssetWithAbsolutePath(inputAsset.id, tempDir)).toBeNull();
+  });
+
+  it('validates MP4 and WebM video magic bytes for uploaded reference videos', async () => {
+    const mp4Asset = await saveUploadedInputAsset(
+      {
+        buffer: getMockSampleMp4Buffer(),
+        originalFilename: 'dance-ref.mp4',
+        mimeType: 'video/mp4',
+        durationSec: 4.5,
+      },
+      tempDir,
+    );
+    expect(mp4Asset.kind).toBe('video');
+    expect(mp4Asset.mimeType).toBe('video/mp4');
+    expect(mp4Asset.durationSec).toBe(4.5);
+
+    const webmAsset = await saveUploadedInputAsset(
+      {
+        buffer: Buffer.from('1a45dfa39f4286810142f7810142f28104', 'hex'),
+        originalFilename: 'motion.webm',
+        mimeType: 'video/webm',
+      },
+      tempDir,
+    );
+    expect(webmAsset.kind).toBe('video');
+    expect(webmAsset.mimeType).toBe('video/webm');
+
+    const resolvedMp4 = await getAssetWithAbsolutePath(mp4Asset.id, tempDir);
+    expect(resolvedMp4?.asset.relativePath.endsWith('.mp4')).toBe(true);
   });
 });

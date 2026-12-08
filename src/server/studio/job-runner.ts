@@ -1,6 +1,7 @@
 import 'server-only';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
+import { MINIMAX_H3_CHARACTER_SWAP_LORA_FILENAME } from '@/lib/deployments/minimax-h3';
 import {
   buildMiniMaxH3ComfyWorkflow,
   type MiniMaxH3WeightSelection,
@@ -11,11 +12,17 @@ import {
   type MiniMaxH3ImageWeightSelection,
   resolveMiniMaxH3ImageWeightSelection,
 } from '@/lib/studio/models/minimax-h3-image';
+import {
+  buildQwenImageEdit2511ComfyWorkflow,
+  type QwenEdit2511WeightSelection,
+  resolveQwenEdit2511WeightSelection,
+} from '@/lib/studio/models/qwen-image-edit-2511';
 import type {
   CreateStudioJobRequest,
   PublicStudioJob,
   StudioAssetRecord,
   StudioJobRecord,
+  StudioLoraSelection,
 } from '@/lib/schemas/studio';
 import { ColabAdapterError } from '@/server/colab/errors';
 import { redactSensitiveText } from '@/server/colab/redactor';
@@ -37,7 +44,7 @@ import {
   getObjectInfo,
   interruptComfyExecution,
   queueComfyPrompt,
-  uploadImageToComfy,
+  uploadMediaToComfy,
 } from './comfy-client';
 import { runMockStudioJob } from './mock-engine';
 import { ensureStudioTunnel } from './tunnel-manager';
@@ -66,12 +73,15 @@ function getJobsStore(): JobsGlobalStore {
 
 function collectInputAssetIds(request: CreateStudioJobRequest): string[] {
   const { params } = request;
+  if (params.modelId === 'qwen-image-edit-2511') {
+    return Array.from(new Set(params.refAssetIds));
+  }
   if (params.modelId === 'minimax-h3-image') {
     return params.mode === 'edit' ? Array.from(new Set(params.refAssetIds)) : [];
   }
   const ids: string[] = [];
   if (params.mode === 'ref2va') {
-    ids.push(...params.refAssetIds);
+    ids.push(...params.refAssetIds, ...params.refVideoAssetIds);
   } else if (params.mode === 'fl2va') {
     if (params.firstFrameAssetId) ids.push(params.firstFrameAssetId);
     if (params.lastFrameAssetId) ids.push(params.lastFrameAssetId);
@@ -103,6 +113,12 @@ async function resolveRemoteWeights(
 ): Promise<{
   weights: MiniMaxH3WeightSelection;
   hasSagePatchNode: boolean;
+  characterSwapLoraName: string | null;
+  refAutogrow: {
+    refImages: { prefix: string; startIndex: number };
+    refVideos: { prefix: string; startIndex: number };
+    refVideoAudios: { prefix: string; startIndex: number };
+  };
 }> {
   if (request.params.modelId !== 'minimax-h3') {
     throw new Error('resolveRemoteWeights only accepts minimax-h3 video jobs');
@@ -112,14 +128,27 @@ async function resolveRemoteWeights(
     request.params.mode,
     request.params.turboMode,
   );
+  const defaultRefAutogrow = {
+    refImages: { prefix: 'ref_images.ref_image_', startIndex: 0 },
+    refVideos: { prefix: 'ref_videos.ref_video_', startIndex: 0 },
+    refVideoAudios: {
+      prefix: 'ref_video_audios.ref_video_audio_',
+      startIndex: 0,
+    },
+  };
+  const fallbackSwapLora =
+    request.params.mode === 'ref2va' && request.params.enableCharacterSwapLora
+      ? MINIMAX_H3_CHARACTER_SWAP_LORA_FILENAME
+      : null;
 
   try {
-    const [unetInfo, clipInfo, vaeInfo, loraInfo, sageInfo] =
+    const [unetInfo, clipInfo, vaeInfo, loraInfo, refNodeInfo, sageInfo] =
       await Promise.all([
         getObjectInfo(baseUrl, 'UNETLoader'),
         getObjectInfo(baseUrl, 'CLIPLoader'),
         getObjectInfo(baseUrl, 'VAELoader'),
         getObjectInfo(baseUrl, 'LoraLoaderModelOnly'),
+        getObjectInfo(baseUrl, 'MiniMaxH3ReferenceToVideo').catch(() => ({})),
         getObjectInfo(baseUrl, 'MiniMaxH3MemoryEfficientSageAttentionPatch').catch(
           () => ({}),
         ),
@@ -166,6 +195,13 @@ async function resolveRemoteWeights(
         desired.lora;
     }
 
+    const characterSwapLoraName =
+      request.params.mode === 'ref2va' && request.params.enableCharacterSwapLora
+        ? (loras.find((l) => l === MINIMAX_H3_CHARACTER_SWAP_LORA_FILENAME) ??
+          loras.find((l) => /character_swap.*\.safetensors$/i.test(l)) ??
+          MINIMAX_H3_CHARACTER_SWAP_LORA_FILENAME)
+        : null;
+
     return {
       weights: {
         dit: matchedDit,
@@ -177,44 +213,106 @@ async function resolveRemoteWeights(
       hasSagePatchNode: Boolean(
         sageInfo && 'MiniMaxH3MemoryEfficientSageAttentionPatch' in sageInfo,
       ),
+      characterSwapLoraName,
+      refAutogrow: {
+        refImages: detectAutogrowInput(
+          refNodeInfo,
+          'MiniMaxH3ReferenceToVideo',
+          'ref_images',
+          defaultRefAutogrow.refImages.prefix,
+          defaultRefAutogrow.refImages.startIndex,
+        ),
+        refVideos: detectAutogrowInput(
+          refNodeInfo,
+          'MiniMaxH3ReferenceToVideo',
+          'ref_videos',
+          defaultRefAutogrow.refVideos.prefix,
+          defaultRefAutogrow.refVideos.startIndex,
+        ),
+        refVideoAudios: detectAutogrowInput(
+          refNodeInfo,
+          'MiniMaxH3ReferenceToVideo',
+          'ref_video_audios',
+          defaultRefAutogrow.refVideoAudios.prefix,
+          defaultRefAutogrow.refVideoAudios.startIndex,
+        ),
+      },
     };
   } catch {
     return {
       weights: desired,
       hasSagePatchNode: false,
+      characterSwapLoraName: fallbackSwapLora,
+      refAutogrow: defaultRefAutogrow,
     };
   }
+}
+
+function detectAutogrowInput(
+  objectInfo: Record<string, unknown>,
+  nodeClass: string,
+  groupKey: string,
+  defaultPrefix: string,
+  defaultStartIndex: number,
+): { prefix: string; startIndex: number } {
+  const nodeMeta = objectInfo[nodeClass] as
+    | {
+        input?: {
+          optional?: Record<string, unknown>;
+          required?: Record<string, unknown>;
+        };
+      }
+    | undefined;
+  const spec =
+    nodeMeta?.input?.optional?.[groupKey] ??
+    nodeMeta?.input?.required?.[groupKey];
+  if (Array.isArray(spec) && spec[0] === 'AUTOGROW') {
+    const opts = (spec[1] ?? {}) as {
+      template?: { prefix?: string; start?: number };
+    };
+    const rawPrefix = opts.template?.prefix;
+    if (typeof rawPrefix === 'string' && rawPrefix.length > 0) {
+      const normalizedPrefix = rawPrefix.startsWith(`${groupKey}.`)
+        ? rawPrefix
+        : `${groupKey}.${rawPrefix}`;
+      const startIdx =
+        typeof opts.template?.start === 'number'
+          ? opts.template.start
+          : defaultStartIndex;
+      return { prefix: normalizedPrefix, startIndex: startIdx };
+    }
+  }
+  return { prefix: defaultPrefix, startIndex: defaultStartIndex };
 }
 
 function detectImageConditioningAutogrow(objectInfo: Record<string, unknown>): {
   prefix: string;
   startIndex: number;
 } {
-  const nodeMeta = objectInfo['MiniMaxH3ImageConditioning'] as
-    | {
-        input?: {
-          optional?: {
-            images?: unknown;
-          };
-        };
-      }
-    | undefined;
-  const imagesSpec = nodeMeta?.input?.optional?.images;
-  if (Array.isArray(imagesSpec) && imagesSpec[0] === 'AUTOGROW') {
-    const opts = (imagesSpec[1] ?? {}) as {
-      template?: { prefix?: string; start?: number };
-    };
-    const rawPrefix = opts.template?.prefix;
-    if (typeof rawPrefix === 'string' && rawPrefix.length > 0) {
-      const normalizedPrefix = rawPrefix.startsWith('images.')
-        ? rawPrefix
-        : `images.${rawPrefix}`;
-      const startIdx =
-        typeof opts.template?.start === 'number' ? opts.template.start : 1;
-      return { prefix: normalizedPrefix, startIndex: startIdx };
-    }
-  }
-  return { prefix: 'images.image_', startIndex: 1 };
+  return detectAutogrowInput(
+    objectInfo,
+    'MiniMaxH3ImageConditioning',
+    'images',
+    'images.image_',
+    1,
+  );
+}
+
+function matchRemoteLoras(
+  loras: StudioLoraSelection[] | undefined,
+  availableLoras: string[],
+): StudioLoraSelection[] {
+  if (!loras || loras.length === 0) return [];
+  return loras.map((item) => {
+    if (!item.enabled || availableLoras.length === 0) return item;
+    if (availableLoras.includes(item.name)) return item;
+    const base = item.name.split('/').pop()?.toLowerCase() ?? item.name.toLowerCase();
+    const matched = availableLoras.find((candidate) => {
+      const lower = candidate.toLowerCase();
+      return lower.endsWith(`/${base}`) || lower === base || lower.includes(base.replace(/\.safetensors$/, ''));
+    });
+    return matched ? { ...item, name: matched } : item;
+  });
 }
 
 async function resolveRemoteImageWeights(
@@ -224,15 +322,19 @@ async function resolveRemoteImageWeights(
   weights: MiniMaxH3ImageWeightSelection;
   hasSagePatchNode: boolean;
   autogrow: { prefix: string; startIndex: number };
+  matchedLoras: StudioLoraSelection[];
 }> {
   const desired = resolveMiniMaxH3ImageWeightSelection(request.gpuModel);
+  const reqLoras =
+    request.params.modelId === 'minimax-h3-image' ? request.params.loras : [];
 
   try {
-    const [unetInfo, clipInfo, vaeInfo, condInfo, sageInfo] =
+    const [unetInfo, clipInfo, vaeInfo, loraInfo, condInfo, sageInfo] =
       await Promise.all([
         getObjectInfo(baseUrl, 'UNETLoader'),
         getObjectInfo(baseUrl, 'CLIPLoader'),
         getObjectInfo(baseUrl, 'VAELoader'),
+        getObjectInfo(baseUrl, 'LoraLoaderModelOnly').catch(() => ({})),
         getObjectInfo(baseUrl, 'MiniMaxH3ImageConditioning').catch(() => ({})),
         getObjectInfo(
           baseUrl,
@@ -254,6 +356,11 @@ async function resolveRemoteImageWeights(
       vaeInfo,
       'VAELoader',
       'vae_name',
+    );
+    const availableLoras = extractChoiceListFromObjectInfo(
+      loraInfo,
+      'LoraLoaderModelOnly',
+      'lora_name',
     );
 
     const matchedDit =
@@ -279,12 +386,95 @@ async function resolveRemoteImageWeights(
         sageInfo && 'MiniMaxH3MemoryEfficientSageAttentionPatch' in sageInfo,
       ),
       autogrow: detectImageConditioningAutogrow(condInfo),
+      matchedLoras: matchRemoteLoras(reqLoras, availableLoras),
     };
   } catch {
     return {
       weights: desired,
       hasSagePatchNode: false,
       autogrow: { prefix: 'images.image_', startIndex: 1 },
+      matchedLoras: reqLoras,
+    };
+  }
+}
+
+async function resolveRemoteQwenEditWeights(
+  baseUrl: string,
+  request: CreateStudioJobRequest,
+): Promise<{
+  weights: QwenEdit2511WeightSelection;
+  hasMultiRefMethodNode: boolean;
+  matchedLoras: StudioLoraSelection[];
+}> {
+  const desired = resolveQwenEdit2511WeightSelection(request.gpuModel);
+  const reqLoras =
+    request.params.modelId === 'qwen-image-edit-2511'
+      ? request.params.loras
+      : [];
+
+  try {
+    const [unetInfo, clipInfo, vaeInfo, loraInfo, multiRefInfo] =
+      await Promise.all([
+        getObjectInfo(baseUrl, 'UNETLoader'),
+        getObjectInfo(baseUrl, 'CLIPLoader'),
+        getObjectInfo(baseUrl, 'VAELoader'),
+        getObjectInfo(baseUrl, 'LoraLoaderModelOnly').catch(() => ({})),
+        getObjectInfo(baseUrl, 'FluxKontextMultiReferenceLatentMethod').catch(
+          () => ({}),
+        ),
+      ]);
+
+    const unets = extractChoiceListFromObjectInfo(
+      unetInfo,
+      'UNETLoader',
+      'unet_name',
+    );
+    const clips = extractChoiceListFromObjectInfo(
+      clipInfo,
+      'CLIPLoader',
+      'clip_name',
+    );
+    const vaes = extractChoiceListFromObjectInfo(
+      vaeInfo,
+      'VAELoader',
+      'vae_name',
+    );
+    const availableLoras = extractChoiceListFromObjectInfo(
+      loraInfo,
+      'LoraLoaderModelOnly',
+      'lora_name',
+    );
+
+    const matchedDit =
+      unets.find((u) => u === desired.dit) ??
+      unets.find((u) => u.toLowerCase().includes('qwen_image_edit_2511')) ??
+      unets.find((u) => u.toLowerCase().includes('qwen_image_edit')) ??
+      desired.dit;
+    const matchedClip =
+      clips.find((c) => c === desired.textEncoder) ??
+      clips.find((c) => c.toLowerCase().includes('qwen_2.5_vl')) ??
+      desired.textEncoder;
+    const matchedVae =
+      vaes.find((v) => v === desired.vae) ??
+      vaes.find((v) => v.toLowerCase().includes('qwen_image_vae')) ??
+      desired.vae;
+
+    return {
+      weights: {
+        dit: matchedDit,
+        textEncoder: matchedClip,
+        vae: matchedVae,
+      },
+      hasMultiRefMethodNode: Boolean(
+        multiRefInfo && 'FluxKontextMultiReferenceLatentMethod' in multiRefInfo,
+      ),
+      matchedLoras: matchRemoteLoras(reqLoras, availableLoras),
+    };
+  } catch {
+    return {
+      weights: desired,
+      hasMultiRefMethodNode: false,
+      matchedLoras: reqLoras,
     };
   }
 }
@@ -378,7 +568,7 @@ async function executeRealStudioJob(
       (cur) => ({
         ...cur,
         status: 'uploading',
-        progressText: '正在上传参考图至远端 ComfyUI…',
+        progressText: '正在上传参考图/视频至远端 ComfyUI…',
         updatedAt: new Date().toISOString(),
       }),
       dataDir,
@@ -395,7 +585,7 @@ async function executeRealStudioJob(
         );
       }
       const fileBuf = await fs.readFile(found.absolutePath);
-      const uploadedName = await uploadImageToComfy(baseUrl, {
+      const uploadedName = await uploadMediaToComfy(baseUrl, {
         buffer: fileBuf,
         filename: `${assetId.slice(0, 8)}-${found.asset.filename}`,
         mimeType: found.asset.mimeType,
@@ -406,9 +596,53 @@ async function executeRealStudioJob(
     let runWithSage = false;
     let submitAndWait: (useSage: boolean) => Promise<Awaited<ReturnType<typeof waitForComfyPromptCompletion>>>;
 
-    if (request.params.modelId === 'minimax-h3-image') {
+    if (request.params.modelId === 'qwen-image-edit-2511') {
+      const qwenParams = request.params;
+      const { weights, hasMultiRefMethodNode, matchedLoras } =
+        await resolveRemoteQwenEditWeights(baseUrl, request);
+      runWithSage = false;
+      const filenamePrefix = `image/character_${jobId.slice(0, 8)}`;
+
+      submitAndWait = async () => {
+        const workflow = buildQwenImageEdit2511ComfyWorkflow({
+          params: {
+            ...qwenParams,
+            loras: matchedLoras,
+          },
+          weights,
+          uploadedRefFilenames: qwenParams.refAssetIds.map(
+            (id) => uploadedByAssetId.get(id) ?? '',
+          ),
+          filenamePrefix,
+          useMultiRefMethod: hasMultiRefMethodNode,
+        });
+
+        const { promptId } = await queueComfyPrompt(baseUrl, workflow);
+        await updateJobRecord(
+          jobId,
+          (cur) => ({
+            ...cur,
+            status: 'running',
+            promptId,
+            usedSageAttention: false,
+            progressText: `已入队 ComfyUI (${promptId.slice(0, 8)})，开始换人/换装推理…`,
+            updatedAt: new Date().toISOString(),
+          }),
+          dataDir,
+        );
+
+        return waitForComfyPromptCompletion(
+          baseUrl,
+          promptId,
+          jobId,
+          startedAt,
+          signal,
+          dataDir,
+        );
+      };
+    } else if (request.params.modelId === 'minimax-h3-image') {
       const imageParams = request.params;
-      const { weights, hasSagePatchNode, autogrow } =
+      const { weights, hasSagePatchNode, autogrow, matchedLoras } =
         await resolveRemoteImageWeights(baseUrl, request);
       runWithSage =
         imageParams.attentionMode === 'scoped-sage' && hasSagePatchNode;
@@ -416,7 +650,10 @@ async function executeRealStudioJob(
 
       submitAndWait = async (useSage: boolean) => {
         const workflow = buildMiniMaxH3ImageComfyWorkflow({
-          params: imageParams,
+          params: {
+            ...imageParams,
+            loras: matchedLoras,
+          },
           weights,
           uploadedRefFilenames: imageParams.refAssetIds.map(
             (id) => uploadedByAssetId.get(id) ?? '',
@@ -452,10 +689,12 @@ async function executeRealStudioJob(
       };
     } else {
       const videoParams = request.params;
-      const { weights, hasSagePatchNode } = await resolveRemoteWeights(
-        baseUrl,
-        request,
-      );
+      const {
+        weights,
+        hasSagePatchNode,
+        characterSwapLoraName,
+        refAutogrow,
+      } = await resolveRemoteWeights(baseUrl, request);
 
       runWithSage =
         videoParams.attentionMode === 'scoped-sage' && hasSagePatchNode;
@@ -468,12 +707,22 @@ async function executeRealStudioJob(
           uploadedRefFilenames: videoParams.refAssetIds.map(
             (id) => uploadedByAssetId.get(id) ?? '',
           ),
+          uploadedRefVideoFilenames: videoParams.refVideoAssetIds.map(
+            (id) => uploadedByAssetId.get(id) ?? '',
+          ),
           uploadedFirstFrameFilename: videoParams.firstFrameAssetId
             ? uploadedByAssetId.get(videoParams.firstFrameAssetId)
             : undefined,
           uploadedLastFrameFilename: videoParams.lastFrameAssetId
             ? uploadedByAssetId.get(videoParams.lastFrameAssetId)
             : undefined,
+          refImageInputPrefix: refAutogrow.refImages.prefix,
+          refImageInputStartIndex: refAutogrow.refImages.startIndex,
+          refVideoInputPrefix: refAutogrow.refVideos.prefix,
+          refVideoInputStartIndex: refAutogrow.refVideos.startIndex,
+          refVideoAudioInputPrefix: refAutogrow.refVideoAudios.prefix,
+          refVideoAudioInputStartIndex: refAutogrow.refVideoAudios.startIndex,
+          characterSwapLoraName,
           filenamePrefix,
           useScopedSagePatch: useSage,
         });
@@ -644,8 +893,45 @@ export async function submitStudioJob(
   if (resolvedInputs.length !== inputAssetIds.length) {
     throw new ColabAdapterError(
       'INVALID_INPUT',
-      '部分参考图片素材不存在或已被清理，请重新上传后再提交',
+      '部分参考图/视频素材不存在或已被清理，请重新上传后再提交',
     );
+  }
+
+  const assetById = new Map(resolvedInputs.map((asset) => [asset.id, asset]));
+  const imageSlotIds: string[] = [];
+  const videoSlotIds: string[] = [];
+  if (
+    request.params.modelId === 'qwen-image-edit-2511' ||
+    request.params.modelId === 'minimax-h3-image'
+  ) {
+    imageSlotIds.push(...request.params.refAssetIds);
+  } else if (request.params.mode === 'ref2va') {
+    imageSlotIds.push(...request.params.refAssetIds);
+    videoSlotIds.push(...request.params.refVideoAssetIds);
+  } else if (request.params.mode === 'fl2va') {
+    if (request.params.firstFrameAssetId) {
+      imageSlotIds.push(request.params.firstFrameAssetId);
+    }
+    if (request.params.lastFrameAssetId) {
+      imageSlotIds.push(request.params.lastFrameAssetId);
+    }
+  }
+
+  for (const id of imageSlotIds) {
+    if (assetById.get(id)?.kind !== 'image') {
+      throw new ColabAdapterError(
+        'INVALID_INPUT',
+        '参考图槽位仅接受图片素材，不能传入视频文件',
+      );
+    }
+  }
+  for (const id of videoSlotIds) {
+    if (assetById.get(id)?.kind !== 'video') {
+      throw new ColabAdapterError(
+        'INVALID_INPUT',
+        '参考视频槽位仅接受视频素材，不能传入图片文件',
+      );
+    }
   }
 
   const now = new Date().toISOString();

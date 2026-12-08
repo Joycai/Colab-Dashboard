@@ -20,17 +20,18 @@ export async function POST(request: Request) {
     const formData = await request.formData();
     const rawFile = formData.get('file');
     if (!rawFile || !(rawFile instanceof Blob)) {
-      return errorJson('INVALID_INPUT', '请通过 file 字段上传参考图片', 400);
+      return errorJson('INVALID_INPUT', '请通过 file 字段上传参考图片或视频', 400);
     }
 
     const arrayBuffer = await rawFile.arrayBuffer();
     const filename =
       'name' in rawFile && typeof rawFile.name === 'string'
         ? rawFile.name
-        : 'upload.png';
+        : 'upload.bin';
 
     const rawWidth = formData.get('width');
     const rawHeight = formData.get('height');
+    const rawDuration = formData.get('durationSec');
     const width =
       typeof rawWidth === 'string' && /^\d+$/.test(rawWidth)
         ? Number.parseInt(rawWidth, 10)
@@ -39,6 +40,12 @@ export async function POST(request: Request) {
       typeof rawHeight === 'string' && /^\d+$/.test(rawHeight)
         ? Number.parseInt(rawHeight, 10)
         : undefined;
+    const parsedDuration =
+      typeof rawDuration === 'string' ? Number.parseFloat(rawDuration) : NaN;
+    const durationSec =
+      Number.isFinite(parsedDuration) && parsedDuration >= 0
+        ? parsedDuration
+        : undefined;
 
     const record = await saveUploadedInputAsset({
       buffer: Buffer.from(arrayBuffer),
@@ -46,6 +53,7 @@ export async function POST(request: Request) {
       mimeType: rawFile.type || 'application/octet-stream',
       width: width && width > 0 ? width : undefined,
       height: height && height > 0 ? height : undefined,
+      durationSec,
     });
 
     return okJson(toPublicAsset(record), 201);

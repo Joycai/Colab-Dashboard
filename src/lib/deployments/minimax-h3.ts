@@ -9,6 +9,10 @@ import {
 
 export const MINIMAX_H3_HF_REPO = 'Comfy-Org/MiniMax-H3';
 export const MINIMAX_H3_UPSTREAM_REPO = 'MiniMaxAI/MiniMax-H3';
+export const MINIMAX_H3_CHARACTER_SWAP_LORA_REPO =
+  'Simzy/MiniMax-H3-Character-Swap-LoRA';
+export const MINIMAX_H3_CHARACTER_SWAP_LORA_FILENAME =
+  'h3_character_swap_v1.5.safetensors';
 
 export interface MiniMaxH3CommunityRef {
   name: string;
@@ -41,6 +45,11 @@ export const MINIMAX_H3_COMMUNITY_REFS: readonly MiniMaxH3CommunityRef[] = [
     name: 'ai-is-in-wonderland/colab-minimax-h3',
     url: 'https://github.com/ai-is-in-wonderland/colab-minimax-h3',
     role: '面向 G4 Blackwell 与 A100 高显存环境的 Colab 部署脚本参考',
+  },
+  {
+    name: 'Simzy/MiniMax-H3-Character-Swap-LoRA',
+    url: 'https://huggingface.co/Simzy/MiniMax-H3-Character-Swap-LoRA',
+    role: '社区 Ref2VA 视频换人 LoRA（基于 H3-Character-Swap-v1 训练，支持参考视频动作复用 + 角色替换）',
   },
 ] as const;
 
@@ -181,6 +190,7 @@ export interface MiniMaxH3WeightFile {
   filename: string;
   role: string;
   note: string;
+  fallbackPattern?: string;
 }
 
 function resolveDitFilename(
@@ -315,6 +325,18 @@ export function resolveMiniMaxH3Files(
     files.push(lora);
   }
 
+  if (config.enableCharacterSwapLora) {
+    files.push({
+      repoId: MINIMAX_H3_CHARACTER_SWAP_LORA_REPO,
+      hfPath: MINIMAX_H3_CHARACTER_SWAP_LORA_FILENAME,
+      comfySubdir: 'loras',
+      filename: MINIMAX_H3_CHARACTER_SWAP_LORA_FILENAME,
+      role: 'Ref2VA 视频换人 LoRA',
+      note: '社区 Ref2VA 视频换人 LoRA（仅用于 MiniMax-H3 视频 Ref2VA，建议 strength 1.0，配合 <Video 1> + <Picture 1> 使用）',
+      fallbackPattern: 'character_swap.*\\.safetensors$',
+    });
+  }
+
   return files;
 }
 
@@ -420,6 +442,7 @@ export function generateMiniMaxH3PythonScript(
       comfy_subdir: item.comfySubdir,
       filename: item.filename,
       role: item.role,
+      fallback_pattern: item.fallbackPattern ?? null,
     })),
     null,
     4,
@@ -450,6 +473,7 @@ MiniMax-H3 + ComfyUI 自动部署脚本（由 colab-dashboard 生成）
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -578,7 +602,10 @@ def sync_weights_with_drive():
         env["HF_HUB_ENABLE_HF_TRANSFER"] = "1"
         env["HF_XET_HIGH_PERFORMANCE"] = "1"
 
-    from huggingface_hub import hf_hub_download  # type: ignore
+    from huggingface_hub import HfApi, hf_hub_download  # type: ignore
+
+    raw_stage_dir = Path(DRIVE_MODEL_DIR) / "_hf_stage"
+    raw_stage_dir.mkdir(parents=True, exist_ok=True)
 
     for entry in WEIGHT_MANIFEST:
         subdir_path = Path(DRIVE_MODEL_DIR) / entry["comfy_subdir"]
@@ -601,13 +628,38 @@ def sync_weights_with_drive():
             os.environ["HF_HUB_ENABLE_HF_TRANSFER"] = "1"
             os.environ["HF_XET_HIGH_PERFORMANCE"] = "1"
 
-        downloaded_path = hf_hub_download(
-            repo_id=entry["repo_id"],
-            filename=entry["hf_path"],
-            local_dir=DRIVE_MODEL_DIR,
-            local_dir_use_symlinks=False,
-        )
-        print(f"[SAVED] {downloaded_path}", flush=True)
+        try:
+            downloaded_path = hf_hub_download(
+                repo_id=entry["repo_id"],
+                filename=entry["hf_path"],
+                local_dir=str(raw_stage_dir),
+                local_dir_use_symlinks=False,
+            )
+        except Exception as first_exc:
+            pat = entry.get("fallback_pattern")
+            if not pat:
+                raise first_exc
+            hits = [
+                f
+                for f in HfApi().list_repo_files(entry["repo_id"])
+                if re.search(pat, f, re.IGNORECASE)
+            ]
+            if not hits:
+                raise first_exc
+            print(f"[FALLBACK HIT] {entry['repo_id']}/{hits[0]}", flush=True)
+            downloaded_path = hf_hub_download(
+                repo_id=entry["repo_id"],
+                filename=hits[0],
+                local_dir=str(raw_stage_dir),
+                local_dir_use_symlinks=False,
+            )
+
+        dl_path = Path(downloaded_path)
+        if dl_path.resolve() != target_file.resolve():
+            shutil.move(str(dl_path), str(target_file))
+        print(f"[SAVED] {target_file}", flush=True)
+
+    shutil.rmtree(raw_stage_dir, ignore_errors=True)
 
     if DRIVE_CACHE_MODE == "nvme-sync":
         print(
@@ -714,6 +766,7 @@ export function generateMiniMaxH3Notebook(
       comfy_subdir: item.comfySubdir,
       filename: item.filename,
       role: item.role,
+      fallback_pattern: item.fallbackPattern ?? null,
     })),
     null,
     2,
@@ -762,9 +815,9 @@ export function generateMiniMaxH3Notebook(
 
   const cell3 = [
     '# Cell 3: Idempotent Drive Weight Sync & Cache Config\n',
-    'import json, os, subprocess\n',
+    'import json, os, re, shutil, subprocess\n',
     'from pathlib import Path\n',
-    'from huggingface_hub import hf_hub_download\n',
+    'from huggingface_hub import HfApi, hf_hub_download\n',
     '\n',
     `DRIVE_MODEL_DIR = ${JSON.stringify(config.driveModelDir)}\n`,
     `ACTIVE_MODEL_DIR = ${JSON.stringify(activeModelBaseDir)}\n`,
@@ -773,6 +826,8 @@ export function generateMiniMaxH3Notebook(
     '    os.environ["HF_HUB_ENABLE_HF_TRANSFER"] = "1"\n',
     '\n',
     `MANIFEST = json.loads(${JSON.stringify(manifestJson)})\n`,
+    'raw_stage_dir = Path(DRIVE_MODEL_DIR) / "_hf_stage"\n',
+    'raw_stage_dir.mkdir(parents=True, exist_ok=True)\n',
     'for entry in MANIFEST:\n',
     '    target_dir = Path(DRIVE_MODEL_DIR) / entry["comfy_subdir"]\n',
     '    target_dir.mkdir(parents=True, exist_ok=True)\n',
@@ -781,7 +836,20 @@ export function generateMiniMaxH3Notebook(
     '        print("[SKIP cached in Drive]", target_file)\n',
     '        continue\n',
     '    print("[DOWNLOAD -> Drive]", entry["hf_path"])\n',
-    '    hf_hub_download(repo_id=entry["repo_id"], filename=entry["hf_path"], local_dir=DRIVE_MODEL_DIR, local_dir_use_symlinks=False)\n',
+    '    try:\n',
+    '        dl = hf_hub_download(repo_id=entry["repo_id"], filename=entry["hf_path"], local_dir=str(raw_stage_dir), local_dir_use_symlinks=False)\n',
+    '    except Exception as first_exc:\n',
+    '        pat = entry.get("fallback_pattern")\n',
+    '        if not pat:\n',
+    '            raise first_exc\n',
+    '        hits = [f for f in HfApi().list_repo_files(entry["repo_id"]) if re.search(pat, f, re.IGNORECASE)]\n',
+    '        if not hits:\n',
+    '            raise first_exc\n',
+    '        dl = hf_hub_download(repo_id=entry["repo_id"], filename=hits[0], local_dir=str(raw_stage_dir), local_dir_use_symlinks=False)\n',
+    '    dl_path = Path(dl)\n',
+    '    if dl_path.resolve() != target_file.resolve():\n',
+    '        shutil.move(str(dl_path), str(target_file))\n',
+    'shutil.rmtree(raw_stage_dir, ignore_errors=True)\n',
     '\n',
     'if DRIVE_CACHE_MODE == "nvme-sync":\n',
     '    Path(ACTIVE_MODEL_DIR).mkdir(parents=True, exist_ok=True)\n',

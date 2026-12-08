@@ -16,13 +16,8 @@ import {
 import { ColabAdapterError } from '@/server/colab/errors';
 import { getServerEnv } from '@/server/config/env';
 
-const MAX_UPLOAD_BYTES = 15 * 1024 * 1024; // 15 MiB
-
-const MIME_TO_EXT: Record<string, string> = {
-  'image/png': 'png',
-  'image/jpeg': 'jpg',
-  'image/webp': 'webp',
-};
+const MAX_IMAGE_UPLOAD_BYTES = 15 * 1024 * 1024; // 15 MiB
+const MAX_VIDEO_UPLOAD_BYTES = 100 * 1024 * 1024; // 100 MiB
 
 const uuidSchema = z.string().uuid();
 
@@ -44,10 +39,10 @@ function enqueueStoreTask<T>(task: () => Promise<T>): Promise<T> {
   return run;
 }
 
-function detectImageFormat(
+function detectMediaFormat(
   buffer: Buffer,
   declaredMime: string,
-): { mimeType: string; ext: string } | null {
+): { kind: StudioAssetKind; mimeType: string; ext: string } | null {
   if (buffer.length >= 8) {
     // PNG: 89 50 4E 47 0D 0A 1A 0A
     if (
@@ -60,11 +55,11 @@ function detectImageFormat(
       buffer[6] === 0x1a &&
       buffer[7] === 0x0a
     ) {
-      return { mimeType: 'image/png', ext: 'png' };
+      return { kind: 'image', mimeType: 'image/png', ext: 'png' };
     }
     // JPEG: FF D8 FF
     if (buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) {
-      return { mimeType: 'image/jpeg', ext: 'jpg' };
+      return { kind: 'image', mimeType: 'image/jpeg', ext: 'jpg' };
     }
     // WEBP: RIFF....WEBP
     if (
@@ -72,15 +67,34 @@ function detectImageFormat(
       buffer.subarray(0, 4).toString('ascii') === 'RIFF' &&
       buffer.subarray(8, 12).toString('ascii') === 'WEBP'
     ) {
-      return { mimeType: 'image/webp', ext: 'webp' };
+      return { kind: 'image', mimeType: 'image/webp', ext: 'webp' };
     }
   }
 
-  const normalizedMime = declaredMime.trim().toLowerCase();
-  const mapped = MIME_TO_EXT[normalizedMime];
-  if (!mapped) {
-    return null;
+  // MP4 / MOV ISO BMFF: [4-byte size]['ftyp'][4-byte brand]
+  if (
+    buffer.length >= 12 &&
+    buffer.subarray(4, 8).toString('ascii') === 'ftyp'
+  ) {
+    const brand = buffer.subarray(8, 12).toString('ascii').toLowerCase();
+    const normalizedMime = declaredMime.trim().toLowerCase();
+    if (brand.startsWith('qt') || normalizedMime === 'video/quicktime') {
+      return { kind: 'video', mimeType: 'video/quicktime', ext: 'mov' };
+    }
+    return { kind: 'video', mimeType: 'video/mp4', ext: 'mp4' };
   }
+
+  // WebM (EBML header: 1A 45 DF A3)
+  if (
+    buffer.length >= 4 &&
+    buffer[0] === 0x1a &&
+    buffer[1] === 0x45 &&
+    buffer[2] === 0xdf &&
+    buffer[3] === 0xa3
+  ) {
+    return { kind: 'video', mimeType: 'video/webm', ext: 'webm' };
+  }
+
   return null;
 }
 
@@ -191,24 +205,32 @@ export async function saveUploadedInputAsset(
     mimeType: string;
     width?: number;
     height?: number;
+    durationSec?: number;
   },
   dataDir?: string,
 ): Promise<StudioAssetRecord> {
   if (input.buffer.length === 0) {
     throw new ColabAdapterError('INVALID_INPUT', '上传文件不能为空');
   }
-  if (input.buffer.length > MAX_UPLOAD_BYTES) {
+  if (input.buffer.length > MAX_VIDEO_UPLOAD_BYTES) {
     throw new ColabAdapterError(
       'INVALID_INPUT',
-      '上传图片大小不能超过 15 MB',
+      '上传文件大小不能超过 100 MB',
     );
   }
 
-  const detected = detectImageFormat(input.buffer, input.mimeType);
+  const detected = detectMediaFormat(input.buffer, input.mimeType);
   if (!detected) {
     throw new ColabAdapterError(
       'INVALID_INPUT',
-      '仅支持 PNG、JPEG 或 WebP 格式的参考图片',
+      '仅支持 PNG/JPEG/WebP 图片或 MP4/MOV/WebM 参考视频',
+    );
+  }
+
+  if (detected.kind === 'image' && input.buffer.length > MAX_IMAGE_UPLOAD_BYTES) {
+    throw new ColabAdapterError(
+      'INVALID_INPUT',
+      '上传图片大小不能超过 15 MB',
     );
   }
 
@@ -223,13 +245,16 @@ export async function saveUploadedInputAsset(
   const record: StudioAssetRecord = {
     id: assetId,
     role: 'input',
-    kind: 'image',
+    kind: detected.kind,
     filename: safeName,
     mimeType: detected.mimeType,
     sizeBytes: input.buffer.length,
     relativePath,
     width: input.width,
     height: input.height,
+    ...(input.durationSec !== undefined
+      ? { durationSec: input.durationSec }
+      : {}),
     createdAt: new Date().toISOString(),
   };
 

@@ -54,7 +54,7 @@ describe('Plan 002 API routes (presets & instances)', () => {
     const initialRes = await getPresets();
     expect(initialRes.status).toBe(200);
     const initialBody = await initialRes.json();
-    expect(initialBody.data).toHaveLength(7);
+    expect(initialBody.data).toHaveLength(8);
 
     // Cross-origin POST blocked
     const forbiddenRes = await postPresets(

@@ -27,11 +27,11 @@ afterEach(async () => {
 });
 
 describe('presets store', () => {
-  it('auto-seeds 7 starter presets (including MiniMax-H3, MiniMax-H3-Image, and HF GGUF LLM) with schemaVersion 1 and leaves no temp files', async () => {
+  it('auto-seeds 8 starter presets (including MiniMax-H3, MiniMax-H3-Image, Qwen-Edit-2511, and HF GGUF LLM) with schemaVersion 1 and leaves no temp files', async () => {
     const dir = await makeTempDir();
     const presets = await listPresets(dir);
 
-    expect(presets).toHaveLength(7);
+    expect(presets).toHaveLength(8);
     expect(presets.map((p) => p.id)).toEqual([
       'preset-cpu-standard',
       'preset-t4-standard',
@@ -39,6 +39,7 @@ describe('presets store', () => {
       'preset-a100-highmem',
       'preset-minimax-h3-deploy',
       'preset-minimax-h3-image-deploy',
+      'preset-qwen-image-edit-2511-deploy',
       'preset-hf-gguf-llm-deploy',
     ]);
 
@@ -51,6 +52,12 @@ describe('presets store', () => {
     );
     expect(minimaxImage?.deployment?.templateId).toBe('minimax-h3-image');
     expect(minimaxImage?.acceleratorModel).toBe('A100');
+
+    const qwenEdit = presets.find(
+      (p) => p.id === 'preset-qwen-image-edit-2511-deploy',
+    );
+    expect(qwenEdit?.deployment?.templateId).toBe('qwen-image-edit-2511');
+    expect(qwenEdit?.acceleratorModel).toBe('L4');
 
     const llm = presets.find((p) => p.id === 'preset-hf-gguf-llm-deploy');
     expect(llm?.deployment?.templateId).toBe('hf-gguf-llm');
@@ -69,7 +76,7 @@ describe('presets store', () => {
       await fs.readFile(path.join(dir, 'presets.json'), 'utf8'),
     );
     expect(raw.schemaVersion).toBe(1);
-    expect(raw.presets).toHaveLength(7);
+    expect(raw.presets).toHaveLength(8);
   });
 
   it('migrates legacy 4-preset files to include MiniMax-H3, MiniMax-H3-Image, and HF GGUF LLM and respects dismissedBuiltins after delete', async () => {
@@ -105,6 +112,9 @@ describe('presets store', () => {
     expect(
       migrated.some((p) => p.id === 'preset-minimax-h3-image-deploy'),
     ).toBe(true);
+    expect(
+      migrated.some((p) => p.id === 'preset-qwen-image-edit-2511-deploy'),
+    ).toBe(true);
     expect(migrated.some((p) => p.id === 'preset-hf-gguf-llm-deploy')).toBe(
       true,
     );
@@ -116,6 +126,11 @@ describe('presets store', () => {
       dir,
     );
     expect(deletedImage).toBe(true);
+    const deletedQwen = await deletePreset(
+      'preset-qwen-image-edit-2511-deploy',
+      dir,
+    );
+    expect(deletedQwen).toBe(true);
     const deletedLlm = await deletePreset('preset-hf-gguf-llm-deploy', dir);
     expect(deletedLlm).toBe(true);
 
@@ -125,6 +140,9 @@ describe('presets store', () => {
     );
     expect(
       afterDelete.some((p) => p.id === 'preset-minimax-h3-image-deploy'),
+    ).toBe(false);
+    expect(
+      afterDelete.some((p) => p.id === 'preset-qwen-image-edit-2511-deploy'),
     ).toBe(false);
     expect(afterDelete.some((p) => p.id === 'preset-hf-gguf-llm-deploy')).toBe(
       false,
