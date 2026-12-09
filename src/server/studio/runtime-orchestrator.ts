@@ -695,8 +695,27 @@ export async function startPrepareRuntime(
         })
         .catch((err) => {
           state.prepareState = 'error';
-          state.stageText =
-            err instanceof Error ? redactSensitiveText(err.message) : '建立隧道失败';
+          if (err instanceof ColabAdapterError && err.details) {
+            const redactedLines = redactSensitiveText(err.details)
+              .split(/\r?\n/)
+              .map((line) => line.trim())
+              .filter(Boolean);
+            for (const line of redactedLines) {
+              state.logLines.push(`[TUNNEL] ${line}`);
+            }
+            if (state.logLines.length > 80) {
+              state.logLines = state.logLines.slice(-80);
+            }
+            const firstLine = redactedLines[0];
+            state.stageText = firstLine
+              ? `${redactSensitiveText(err.message)}：${firstLine}`
+              : redactSensitiveText(err.message);
+          } else {
+            state.stageText =
+              err instanceof Error
+                ? redactSensitiveText(err.message)
+                : '建立隧道失败';
+          }
           state.updatedAt = new Date().toISOString();
         });
     } else {

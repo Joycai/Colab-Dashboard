@@ -69,7 +69,7 @@ colab-dashboard/
 │   │   │   └── defaults.ts             # 默认内置硬件与 MiniMax-H3 部署预设定义
 │   │   ├── studio/
 │   │   │   ├── asset-store.ts          # .local-data/studio/ 原子化任务/资产存储与防穿越校验
-│   │   │   ├── tunnel-manager.ts       # 127.0.0.1 回环 SSH ComfyUI 隧道管理
+│   │   │   ├── tunnel-manager.ts       # 127.0.0.1 回环 SSH ComfyUI 隧道管理（预检 ~/.ssh/id_ed25519.pub / id_ecdsa.pub）
 │   │   │   ├── drive-mount-manager.ts  # 受管交互式 colab drivemount 流程管理
 │   │   │   ├── runtime-orchestrator.ts # 实例初始化部署、ComfyUI 健康与权重探测
 │   │   │   ├── comfy-client.ts         # 仅限回环的 ComfyUI HTTP 客户端
@@ -138,7 +138,7 @@ colab-dashboard/
 | `/api/studio/runtime` | `GET` | Studio | 查询目标实例的部署进度、Drive 状态、SSH 隧道与 ComfyUI 模型就绪状态 |
 | `/api/studio/runtime/prepare` | `POST` | Studio | 触发目标实例一键部署 ComfyUI + MiniMax-H3 |
 | `/api/studio/runtime/drive-mount` | `POST` | Studio | 发起/确认/取消受管交互式 `colab drivemount` |
-| `/api/studio/runtime/tunnel` | `POST` / `DELETE` | Studio | 建立或关闭到实例 8188 端口的 `127.0.0.1` SSH 隧道 |
+| `/api/studio/runtime/tunnel` | `POST` / `DELETE` | Studio | 建立或关闭到实例 8188 端口的 `127.0.0.1` SSH 隧道（Real 模式先预检 `~/.ssh/id_ed25519.pub` 或 `id_ecdsa.pub`） |
 | `/api/studio/uploads` | `POST` | Studio | 上传参考图素材至 `.local-data/studio/inputs/` |
 | `/api/studio/jobs` | `GET` / `POST` | Studio | 查询生成任务历史与本地画廊；提交新视频生成任务 |
 | `/api/studio/jobs/[id]` | `GET` / `DELETE` | Studio | 查询单任务状态；取消任务或清理本地记录与产物 |
