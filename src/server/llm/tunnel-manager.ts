@@ -8,7 +8,11 @@ import { locateColabBinary } from '@/server/colab/locator';
 import { redactSensitiveText } from '@/server/colab/redactor';
 import { getServerEnv } from '@/server/config/env';
 import { readSettings } from '@/server/config/settings-store';
-import { buildSafeColabProxyCommand } from '@/server/studio/tunnel-manager';
+import { registerProcessCleanup } from '@/server/process/cleanup';
+import {
+  buildSafeColabProxyCommand,
+  findColabSshPublicKey,
+} from '@/server/studio/tunnel-manager';
 
 interface ManagedLlmTunnel {
   sessionName: string;
@@ -27,8 +31,15 @@ interface ManagedLlmTunnel {
   updatedAt: string;
 }
 
+interface InFlightLlmTunnel {
+  remotePort: number;
+  preferredLocalPort: number;
+  promise: Promise<LlmTunnelStatus>;
+}
+
 interface LlmTunnelGlobalStore {
   tunnels: Map<string, ManagedLlmTunnel>;
+  inFlight: Map<string, InFlightLlmTunnel>;
 }
 
 const globalForLlmTunnels = globalThis as typeof globalThis & {
@@ -39,8 +50,10 @@ function getLlmTunnelStore(): LlmTunnelGlobalStore {
   if (!globalForLlmTunnels.__colabDashboardLlmTunnels) {
     globalForLlmTunnels.__colabDashboardLlmTunnels = {
       tunnels: new Map(),
+      inFlight: new Map(),
     };
   }
+  registerProcessCleanup('llm-tunnels', closeAllLlmTunnels);
   return globalForLlmTunnels.__colabDashboardLlmTunnels;
 }
 
@@ -261,168 +274,228 @@ export async function ensureLlmTunnel(options: {
     return toPublicTunnelStatus(mockEntry);
   }
 
-  if (
-    existing &&
-    existing.mode === 'real' &&
-    existing.child &&
-    existing.child.exitCode === null &&
-    existing.remotePort === remotePort &&
-    (existing.localPort === preferredLocalPort || existing.portFallback)
-  ) {
-    const portOpen = await isTcpPortOpen(existing.localPort);
-    if (portOpen) {
-      existing.apiKey = apiKey ?? existing.apiKey;
-      const probe = await probeLlmServer(existing.localUrl, existing.apiKey, 2_000);
-      existing.status = 'connected';
-      existing.serverReady = probe.serverReady;
-      existing.loadedModels = probe.loadedModels;
-      existing.error = undefined;
-      existing.updatedAt = new Date().toISOString();
-      return toPublicTunnelStatus(existing);
+  while (true) {
+    const pending = store.inFlight.get(sessionName);
+    if (!pending) {
+      break;
     }
-    terminateProcess(existing.child);
-    store.tunnels.delete(sessionName);
-  } else if (existing) {
-    terminateProcess(existing.child);
-    store.tunnels.delete(sessionName);
+    if (
+      pending.remotePort === remotePort &&
+      pending.preferredLocalPort === preferredLocalPort
+    ) {
+      return pending.promise;
+    }
+    await pending.promise.catch(() => undefined);
   }
 
-  const settings = await readSettings();
-  const located = await locateColabBinary({
-    customCliPath: settings.customCliPath,
-    envCliPath: envCfg.colabCliPath,
-  });
+  const connectPromise = (async (): Promise<LlmTunnelStatus> => {
+    const currentExisting = store.tunnels.get(sessionName);
+    if (
+      currentExisting &&
+      currentExisting.mode === 'real' &&
+      currentExisting.child &&
+      currentExisting.child.exitCode === null &&
+      currentExisting.remotePort === remotePort &&
+      (currentExisting.localPort === preferredLocalPort ||
+        currentExisting.portFallback)
+    ) {
+      const portOpen = await isTcpPortOpen(currentExisting.localPort);
+      if (portOpen) {
+        currentExisting.apiKey = apiKey ?? currentExisting.apiKey;
+        const probe = await probeLlmServer(
+          currentExisting.localUrl,
+          currentExisting.apiKey,
+          2_000,
+        );
+        currentExisting.status = 'connected';
+        currentExisting.serverReady = probe.serverReady;
+        currentExisting.loadedModels = probe.loadedModels;
+        currentExisting.error = undefined;
+        currentExisting.updatedAt = new Date().toISOString();
+        return toPublicTunnelStatus(currentExisting);
+      }
+      terminateProcess(currentExisting.child);
+      store.tunnels.delete(sessionName);
+    } else if (currentExisting) {
+      terminateProcess(currentExisting.child);
+      store.tunnels.delete(sessionName);
+    }
 
-  if (!located.found || !located.binaryPath) {
-    throw new ColabAdapterError(
-      'CLI_NOT_FOUND',
-      located.error ?? '未找到可用的 colab CLI 可执行文件',
+    const sshPubKey = await findColabSshPublicKey();
+    if (!sshPubKey) {
+      throw new ColabAdapterError(
+        'CLI_EXEC_ERROR',
+        '未找到 SSH 公钥，无法建立到 Colab 的 LLM API 隧道',
+        {
+          details:
+            '请在终端执行 ssh-keygen -t ed25519 -N "" -f ~/.ssh/id_ed25519 生成密钥后重试（colab ssh 需读取 ~/.ssh/id_ed25519.pub 或 id_ecdsa.pub）',
+        },
+      );
+    }
+
+    const settings = await readSettings();
+    const located = await locateColabBinary({
+      customCliPath: settings.customCliPath,
+      envCliPath: envCfg.colabCliPath,
+    });
+
+    if (!located.found || !located.binaryPath) {
+      throw new ColabAdapterError(
+        'CLI_NOT_FOUND',
+        located.error ?? '未找到可用的 colab CLI 可执行文件',
+      );
+    }
+
+    const proxyCommand = buildSafeColabProxyCommand(
+      located.binaryPath,
+      sessionName,
     );
-  }
+    const { port: localPort, portFallback } =
+      await allocatePreferredOrEphemeralPort(preferredLocalPort);
+    const localUrl = `http://127.0.0.1:${localPort}`;
 
-  const proxyCommand = buildSafeColabProxyCommand(
-    located.binaryPath,
-    sessionName,
-  );
-  const { port: localPort, portFallback } =
-    await allocatePreferredOrEphemeralPort(preferredLocalPort);
-  const localUrl = `http://127.0.0.1:${localPort}`;
-
-  let stderrTail = '';
-  const child = spawn(
-    'ssh',
-    [
-      '-N',
-      '-T',
-      '-L',
-      `127.0.0.1:${localPort}:127.0.0.1:${remotePort}`,
-      '-o',
-      `ProxyCommand=${proxyCommand}`,
-      '-o',
-      'ExitOnForwardFailure=yes',
-      '-o',
-      'ServerAliveInterval=30',
-      '-o',
-      'ServerAliveCountMax=3',
-      '-o',
-      'StrictHostKeyChecking=no',
-      '-o',
-      'UserKnownHostsFile=/dev/null',
-      'root@colab',
-    ],
-    {
-      shell: false,
-      stdio: ['ignore', 'pipe', 'pipe'],
-      env: {
-        ...process.env,
-        NO_COLOR: '1',
+    let stderrTail = '';
+    const child = spawn(
+      'ssh',
+      [
+        '-N',
+        '-T',
+        '-L',
+        `127.0.0.1:${localPort}:127.0.0.1:${remotePort}`,
+        '-o',
+        `ProxyCommand=${proxyCommand}`,
+        '-o',
+        'ExitOnForwardFailure=yes',
+        '-o',
+        'ServerAliveInterval=30',
+        '-o',
+        'ServerAliveCountMax=3',
+        '-o',
+        'StrictHostKeyChecking=no',
+        '-o',
+        'UserKnownHostsFile=/dev/null',
+        'root@colab',
+      ],
+      {
+        shell: false,
+        stdio: ['ignore', 'ignore', 'pipe'],
+        env: {
+          ...process.env,
+          NO_COLOR: '1',
+        },
       },
-    },
-  );
+    );
 
-  const entry: ManagedLlmTunnel = {
-    sessionName,
-    mode: 'real',
-    localPort,
+    const entry: ManagedLlmTunnel = {
+      sessionName,
+      mode: 'real',
+      localPort,
+      remotePort,
+      localUrl,
+      baseUrl: `${localUrl}/v1`,
+      portFallback,
+      child,
+      status: 'connecting',
+      serverReady: false,
+      loadedModels: [],
+      apiKey,
+      updatedAt: new Date().toISOString(),
+    };
+    store.tunnels.set(sessionName, entry);
+
+    child.stderr?.on('data', (chunk: Buffer) => {
+      const next = `${stderrTail}${chunk.toString('utf8')}`;
+      stderrTail = next.slice(-4096);
+    });
+
+    child.on('error', (err) => {
+      entry.status = 'error';
+      entry.serverReady = false;
+      entry.loadedModels = [];
+      entry.error = redactSensitiveText(err.message);
+      entry.updatedAt = new Date().toISOString();
+    });
+
+    child.on('close', (code) => {
+      if (entry.status !== 'error') {
+        entry.status = 'error';
+      }
+      entry.serverReady = false;
+      entry.loadedModels = [];
+      entry.error =
+        entry.error ??
+        (redactSensitiveText(stderrTail).trim() ||
+          `LLM API SSH 隧道已关闭（exit ${code ?? 'unknown'}）`);
+      entry.updatedAt = new Date().toISOString();
+    });
+
+    const deadline = Date.now() + 12_000;
+    while (Date.now() < deadline) {
+      if (store.tunnels.get(sessionName) !== entry) {
+        terminateProcess(child);
+        throw new ColabAdapterError(
+          'CLI_EXEC_ERROR',
+          'LLM API SSH 隧道在建立过程中已被关闭',
+        );
+      }
+
+      if (child.exitCode !== null) {
+        const msg =
+          redactSensitiveText(stderrTail).trim() ||
+          `SSH 隧道启动失败（exit ${child.exitCode}）`;
+        entry.status = 'error';
+        entry.error = msg;
+        entry.updatedAt = new Date().toISOString();
+        throw new ColabAdapterError('CLI_EXEC_ERROR', '建立 LLM API 本地隧道失败', {
+          details: msg,
+        });
+      }
+
+      const open = await isTcpPortOpen(localPort, 600);
+      if (open) {
+        const probe = await probeLlmServer(localUrl, apiKey, 1_500);
+        entry.status = 'connected';
+        entry.serverReady = probe.serverReady;
+        entry.loadedModels = probe.loadedModels;
+        entry.error = undefined;
+        entry.updatedAt = new Date().toISOString();
+        return toPublicTunnelStatus(entry);
+      }
+      await new Promise((r) => setTimeout(r, 350));
+    }
+
+    terminateProcess(child);
+    if (store.tunnels.get(sessionName) === entry) {
+      store.tunnels.delete(sessionName);
+    }
+    throw new ColabAdapterError(
+      'TIMEOUT',
+      '建立到 Colab 实例的 LLM API 端口转发超时',
+      {
+        details: redactSensitiveText(stderrTail).trim() || undefined,
+      },
+    );
+  })();
+
+  store.inFlight.set(sessionName, {
     remotePort,
-    localUrl,
-    baseUrl: `${localUrl}/v1`,
-    portFallback,
-    child,
-    status: 'connecting',
-    serverReady: false,
-    loadedModels: [],
-    apiKey,
-    updatedAt: new Date().toISOString(),
-  };
-  store.tunnels.set(sessionName, entry);
-
-  child.stderr?.on('data', (chunk: Buffer) => {
-    const next = `${stderrTail}${chunk.toString('utf8')}`;
-    stderrTail = next.slice(-4096);
+    preferredLocalPort,
+    promise: connectPromise,
   });
 
-  child.on('error', (err) => {
-    entry.status = 'error';
-    entry.serverReady = false;
-    entry.loadedModels = [];
-    entry.error = redactSensitiveText(err.message);
-    entry.updatedAt = new Date().toISOString();
-  });
-
-  child.on('close', (code) => {
-    if (entry.status !== 'error') {
-      entry.status = 'error';
+  try {
+    return await connectPromise;
+  } finally {
+    const cur = store.inFlight.get(sessionName);
+    if (cur && cur.promise === connectPromise) {
+      store.inFlight.delete(sessionName);
     }
-    entry.serverReady = false;
-    entry.loadedModels = [];
-    entry.error =
-      entry.error ??
-      (redactSensitiveText(stderrTail).trim() ||
-        `LLM API SSH 隧道已关闭（exit ${code ?? 'unknown'}）`);
-    entry.updatedAt = new Date().toISOString();
-  });
-
-  const deadline = Date.now() + 12_000;
-  while (Date.now() < deadline) {
-    if (child.exitCode !== null) {
-      const msg =
-        redactSensitiveText(stderrTail).trim() ||
-        `SSH 隧道启动失败（exit ${child.exitCode}）`;
-      entry.status = 'error';
-      entry.error = msg;
-      entry.updatedAt = new Date().toISOString();
-      throw new ColabAdapterError('CLI_EXEC_ERROR', '建立 LLM API 本地隧道失败', {
-        details: msg,
-      });
-    }
-
-    const open = await isTcpPortOpen(localPort, 600);
-    if (open) {
-      const probe = await probeLlmServer(localUrl, apiKey, 1_500);
-      entry.status = 'connected';
-      entry.serverReady = probe.serverReady;
-      entry.loadedModels = probe.loadedModels;
-      entry.error = undefined;
-      entry.updatedAt = new Date().toISOString();
-      return toPublicTunnelStatus(entry);
-    }
-    await new Promise((r) => setTimeout(r, 350));
   }
-
-  terminateProcess(child);
-  store.tunnels.delete(sessionName);
-  throw new ColabAdapterError(
-    'TIMEOUT',
-    '建立到 Colab 实例的 LLM API 端口转发超时',
-    {
-      details: redactSensitiveText(stderrTail).trim() || undefined,
-    },
-  );
 }
 
 export function closeLlmTunnel(sessionName: string): boolean {
   const store = getLlmTunnelStore();
+  store.inFlight.delete(sessionName);
   const entry = store.tunnels.get(sessionName);
   if (!entry) {
     return false;
@@ -434,6 +507,7 @@ export function closeLlmTunnel(sessionName: string): boolean {
 
 export function closeAllLlmTunnels(): void {
   const store = getLlmTunnelStore();
+  store.inFlight.clear();
   for (const entry of store.tunnels.values()) {
     terminateProcess(entry.child);
   }

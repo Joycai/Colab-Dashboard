@@ -3,13 +3,17 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
+  clearJobLiveProgress,
   createJobRecord,
   deleteJobRecord,
   getAssetWithAbsolutePath,
+  getPublicJobById,
   listPublicJobs,
   resolveSafeStudioPath,
   saveOutputAsset,
   saveUploadedInputAsset,
+  setJobLiveProgress,
+  updateJobRecord,
 } from '@/server/studio/asset-store';
 import { getMockSampleMp4Buffer } from '@/server/studio/mock-engine';
 
@@ -141,5 +145,70 @@ describe('Studio asset & job store', () => {
 
     const resolvedMp4 = await getAssetWithAbsolutePath(mp4Asset.id, tempDir);
     expect(resolvedMp4?.asset.relativePath.endsWith('.mp4')).toBe(true);
+  });
+
+  it('merges transient live progress into active jobs and clears it on terminal update', async () => {
+    const jobId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+    const now = new Date().toISOString();
+    await createJobRecord(
+      {
+        id: jobId,
+        modality: 'image',
+        modelId: 'minimax-h3-image',
+        sessionName: 'minimax-img-live',
+        gpuModel: 'A100',
+        status: 'running',
+        progressText: '已发送至 ComfyUI，等待采样…',
+        usedSageAttention: false,
+        params: {
+          modelId: 'minimax-h3-image',
+          mode: 't2i',
+          prompt: 'a lantern night street',
+          width: 1024,
+          height: 1024,
+          steps: 6,
+          shift: 6,
+          attentionMode: 'sdpa-flash',
+          refAssetIds: [],
+          loras: [],
+        },
+        inputAssetIds: [],
+        outputAssetIds: [],
+        createdAt: now,
+        updatedAt: now,
+      },
+      tempDir,
+    );
+
+    setJobLiveProgress(jobId, {
+      elapsedSec: 12.5,
+      progressText: 'ComfyUI 采样生成中（已耗时 13s）…',
+    });
+
+    const liveJob = await getPublicJobById(jobId, tempDir);
+    expect(liveJob?.elapsedSec).toBe(12.5);
+    expect(liveJob?.progressText).toContain('ComfyUI 采样生成中');
+
+    // Disk file should remain untouched by live progress updates
+    const rawDisk = JSON.parse(
+      await fs.readFile(path.join(tempDir, 'studio', 'jobs.json'), 'utf8'),
+    );
+    expect(rawDisk.jobs[0].progressText).toBe('已发送至 ComfyUI，等待采样…');
+
+    await updateJobRecord(
+      jobId,
+      (cur) => ({
+        ...cur,
+        status: 'succeeded',
+        progressText: '生成完成',
+        elapsedSec: 14,
+      }),
+      tempDir,
+    );
+
+    const finished = await getPublicJobById(jobId, tempDir);
+    expect(finished?.status).toBe('succeeded');
+    expect(finished?.progressText).toBe('生成完成');
+    clearJobLiveProgress(jobId);
   });
 });

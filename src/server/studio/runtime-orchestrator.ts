@@ -34,6 +34,7 @@ import { locateColabBinary } from '@/server/colab/locator';
 import { redactSensitiveText } from '@/server/colab/redactor';
 import { getServerEnv } from '@/server/config/env';
 import { readSettings } from '@/server/config/settings-store';
+import { registerProcessCleanup } from '@/server/process/cleanup';
 import {
   extractChoiceListFromObjectInfo,
   getObjectInfo,
@@ -78,6 +79,14 @@ function getRuntimeStore(): RuntimeGlobalStore {
       prepares: new Map(),
     };
   }
+  registerProcessCleanup('studio-prepares', () => {
+    const store = globalForRuntime.__colabDashboardStudioRuntime;
+    if (!store) return;
+    for (const prep of store.prepares.values()) {
+      terminatePrepareState(prep);
+    }
+    store.prepares.clear();
+  });
   return globalForRuntime.__colabDashboardStudioRuntime;
 }
 
@@ -122,7 +131,7 @@ function appendLogLines(state: PrepareJobState, chunkText: string): void {
   state.updatedAt = new Date().toISOString();
 }
 
-function buildStudioPrepareScript(
+export function buildStudioPrepareScript(
   input: StudioRuntimePrepareRequest,
   gpuModel: string | null,
 ): string {
@@ -414,7 +423,7 @@ def sync_weights():
         v_base = ACTIVE_MODEL_DIR if MODEL_ID == "minimax-h3" else "/content/cache/minimax-h3"
         yaml_lines.extend([
             "colab_studio_minimax_h3:",
-            f"  base_path: {v_base}",
+            f"  base_path: {json.dumps(v_base)}",
             "  diffusion_models: diffusion_models",
             "  text_encoders: text_encoders",
             "  vae: vae",
@@ -423,7 +432,7 @@ def sync_weights():
     elif Path(SHARED_VIDEO_DRIVE_DIR).exists():
         yaml_lines.extend([
             "colab_studio_minimax_h3:",
-            f"  base_path: {SHARED_VIDEO_DRIVE_DIR}",
+            f"  base_path: {json.dumps(SHARED_VIDEO_DRIVE_DIR)}",
             "  diffusion_models: diffusion_models",
             "  text_encoders: text_encoders",
             "  vae: vae",
@@ -434,7 +443,7 @@ def sync_weights():
         i_base = ACTIVE_MODEL_DIR if MODEL_ID == "minimax-h3-image" else "/content/cache/minimax-h3-image"
         yaml_lines.extend([
             "colab_studio_minimax_h3_image:",
-            f"  base_path: {i_base}",
+            f"  base_path: {json.dumps(i_base)}",
             "  diffusion_models: diffusion_models",
             "  text_encoders: text_encoders",
             "  vae: vae",
@@ -443,7 +452,7 @@ def sync_weights():
     elif Path("/content/drive/MyDrive/colab-models/minimax-h3-image").exists():
         yaml_lines.extend([
             "colab_studio_minimax_h3_image:",
-            "  base_path: /content/drive/MyDrive/colab-models/minimax-h3-image",
+            f"  base_path: {json.dumps('/content/drive/MyDrive/colab-models/minimax-h3-image')}",
             "  diffusion_models: diffusion_models",
             "  text_encoders: text_encoders",
             "  vae: vae",
@@ -454,7 +463,7 @@ def sync_weights():
         q_base = ACTIVE_MODEL_DIR if MODEL_ID == "qwen-image-edit-2511" else "/content/cache/qwen-image-edit-2511"
         yaml_lines.extend([
             "colab_studio_qwen_edit_2511:",
-            f"  base_path: {q_base}",
+            f"  base_path: {json.dumps(q_base)}",
             "  diffusion_models: diffusion_models",
             "  text_encoders: text_encoders",
             "  vae: vae",
@@ -463,7 +472,7 @@ def sync_weights():
     elif Path("/content/drive/MyDrive/colab-models/qwen-image-edit-2511").exists():
         yaml_lines.extend([
             "colab_studio_qwen_edit_2511:",
-            "  base_path: /content/drive/MyDrive/colab-models/qwen-image-edit-2511",
+            f"  base_path: {json.dumps('/content/drive/MyDrive/colab-models/qwen-image-edit-2511')}",
             "  diffusion_models: diffusion_models",
             "  text_encoders: text_encoders",
             "  vae: vae",
@@ -614,48 +623,61 @@ export async function startPrepareRuntime(
     return getRuntimeSnapshot(input.sessionName);
   }
 
-  const settings = await readSettings();
-  const located = await locateColabBinary({
-    customCliPath: settings.customCliPath,
-    envCliPath: envCfg.colabCliPath,
-  });
+  let child: ChildProcess;
+  try {
+    const settings = await readSettings();
+    const located = await locateColabBinary({
+      customCliPath: settings.customCliPath,
+      envCliPath: envCfg.colabCliPath,
+    });
 
-  if (!located.found || !located.binaryPath) {
-    throw new ColabAdapterError(
-      'CLI_NOT_FOUND',
-      located.error ?? '未找到可用的 colab CLI 可执行文件',
+    if (!located.found || !located.binaryPath) {
+      throw new ColabAdapterError(
+        'CLI_NOT_FOUND',
+        located.error ?? '未找到可用的 colab CLI 可执行文件',
+      );
+    }
+
+    const tmpDir = path.join(envCfg.dataDir, 'studio', 'tmp');
+    await fs.mkdir(tmpDir, { recursive: true });
+    const scriptPath = path.join(
+      tmpDir,
+      `prepare-${input.sessionName}-${randomUUID().slice(0, 8)}.py`,
     );
-  }
+    const scriptContent = buildStudioPrepareScript(input, input.gpuModel ?? null);
+    await fs.writeFile(scriptPath, scriptContent, {
+      encoding: 'utf8',
+      mode: 0o600,
+    });
+    state.tempScriptPath = scriptPath;
 
-  const tmpDir = path.join(envCfg.dataDir, 'studio', 'tmp');
-  await fs.mkdir(tmpDir, { recursive: true });
-  const scriptPath = path.join(
-    tmpDir,
-    `prepare-${input.sessionName}-${randomUUID().slice(0, 8)}.py`,
-  );
-  const scriptContent = buildStudioPrepareScript(input, input.gpuModel ?? null);
-  await fs.writeFile(scriptPath, scriptContent, {
-    encoding: 'utf8',
-    mode: 0o600,
-  });
-  state.tempScriptPath = scriptPath;
-
-  const child = spawn(
-    located.binaryPath,
-    ['exec', '-s', input.sessionName, '-f', scriptPath, '--timeout', '0'],
-    {
-      shell: false,
-      stdio: ['ignore', 'pipe', 'pipe'],
-      env: {
-        ...process.env,
-        NO_COLOR: '1',
-        TERM: 'dumb',
-        COLUMNS: '120',
-        PYTHONUNBUFFERED: '1',
+    child = spawn(
+      located.binaryPath,
+      ['exec', '-s', input.sessionName, '-f', scriptPath, '--timeout', '0'],
+      {
+        shell: false,
+        stdio: ['ignore', 'pipe', 'pipe'],
+        env: {
+          ...process.env,
+          NO_COLOR: '1',
+          TERM: 'dumb',
+          COLUMNS: '120',
+          PYTHONUNBUFFERED: '1',
+        },
       },
-    },
-  );
-  state.child = child;
+    );
+    state.child = child;
+  } catch (err) {
+    state.prepareState = 'error';
+    state.stageText =
+      err instanceof Error ? redactSensitiveText(err.message) : '启动环境部署失败';
+    state.updatedAt = new Date().toISOString();
+    if (state.tempScriptPath) {
+      void fs.rm(state.tempScriptPath, { force: true }).catch(() => undefined);
+      state.tempScriptPath = null;
+    }
+    throw err;
+  }
 
   child.stdout?.on('data', (chunk: Buffer) => {
     appendLogLines(state, chunk.toString('utf8'));

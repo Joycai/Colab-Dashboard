@@ -20,6 +20,7 @@ import { locateColabBinary } from '@/server/colab/locator';
 import { redactSensitiveText } from '@/server/colab/redactor';
 import { getServerEnv } from '@/server/config/env';
 import { readSettings } from '@/server/config/settings-store';
+import { registerProcessCleanup } from '@/server/process/cleanup';
 import {
   isSessionDriveMounted,
   markSessionDriveMounted,
@@ -60,6 +61,14 @@ function getLlmRuntimeStore(): LlmRuntimeGlobalStore {
       prepares: new Map(),
     };
   }
+  registerProcessCleanup('llm-prepares', () => {
+    const store = globalForLlmRuntime.__colabDashboardLlmRuntime;
+    if (!store) return;
+    for (const prep of store.prepares.values()) {
+      terminatePrepareState(prep);
+    }
+    store.prepares.clear();
+  });
   return globalForLlmRuntime.__colabDashboardLlmRuntime;
 }
 
@@ -217,55 +226,68 @@ export async function startPrepareLlmRuntime(
     return getLlmRuntimeSnapshot(input.sessionName);
   }
 
-  const settings = await readSettings();
-  const located = await locateColabBinary({
-    customCliPath: settings.customCliPath,
-    envCliPath: envCfg.colabCliPath,
-  });
+  let child: ChildProcess;
+  try {
+    const settings = await readSettings();
+    const located = await locateColabBinary({
+      customCliPath: settings.customCliPath,
+      envCliPath: envCfg.colabCliPath,
+    });
 
-  if (!located.found || !located.binaryPath) {
-    throw new ColabAdapterError(
-      'CLI_NOT_FOUND',
-      located.error ?? '未找到可用的 colab CLI 可执行文件',
+    if (!located.found || !located.binaryPath) {
+      throw new ColabAdapterError(
+        'CLI_NOT_FOUND',
+        located.error ?? '未找到可用的 colab CLI 可执行文件',
+      );
+    }
+
+    const tmpDir = path.join(envCfg.dataDir, 'llm', 'tmp');
+    await fs.mkdir(tmpDir, { recursive: true });
+    const scriptPath = path.join(
+      tmpDir,
+      `prepare-llm-${input.sessionName}-${randomUUID().slice(0, 8)}.py`,
     );
-  }
-
-  const tmpDir = path.join(envCfg.dataDir, 'llm', 'tmp');
-  await fs.mkdir(tmpDir, { recursive: true });
-  const scriptPath = path.join(
-    tmpDir,
-    `prepare-llm-${input.sessionName}-${randomUUID().slice(0, 8)}.py`,
-  );
-  const scriptContent = generateHfGgufLlmPythonScript(
-    input.gpuModel ?? null,
-    input.config,
-    {
-      useDriveCache: input.useDriveCache,
-      apiKey: ephemeralApiKey,
-    },
-  );
-  await fs.writeFile(scriptPath, scriptContent, {
-    encoding: 'utf8',
-    mode: 0o600,
-  });
-  state.tempScriptPath = scriptPath;
-
-  const child = spawn(
-    located.binaryPath,
-    ['exec', '-s', input.sessionName, '-f', scriptPath, '--timeout', '0'],
-    {
-      shell: false,
-      stdio: ['ignore', 'pipe', 'pipe'],
-      env: {
-        ...process.env,
-        NO_COLOR: '1',
-        TERM: 'dumb',
-        COLUMNS: '120',
-        PYTHONUNBUFFERED: '1',
+    const scriptContent = generateHfGgufLlmPythonScript(
+      input.gpuModel ?? null,
+      input.config,
+      {
+        useDriveCache: input.useDriveCache,
+        apiKey: ephemeralApiKey,
       },
-    },
-  );
-  state.child = child;
+    );
+    await fs.writeFile(scriptPath, scriptContent, {
+      encoding: 'utf8',
+      mode: 0o600,
+    });
+    state.tempScriptPath = scriptPath;
+
+    child = spawn(
+      located.binaryPath,
+      ['exec', '-s', input.sessionName, '-f', scriptPath, '--timeout', '0'],
+      {
+        shell: false,
+        stdio: ['ignore', 'pipe', 'pipe'],
+        env: {
+          ...process.env,
+          NO_COLOR: '1',
+          TERM: 'dumb',
+          COLUMNS: '120',
+          PYTHONUNBUFFERED: '1',
+        },
+      },
+    );
+    state.child = child;
+  } catch (err) {
+    state.prepareState = 'error';
+    state.stageText =
+      err instanceof Error ? redactSensitiveText(err.message) : '启动 LLM 环境部署失败';
+    state.updatedAt = new Date().toISOString();
+    if (state.tempScriptPath) {
+      void fs.rm(state.tempScriptPath, { force: true }).catch(() => undefined);
+      state.tempScriptPath = null;
+    }
+    throw err;
+  }
 
   child.stdout?.on('data', (chunk: Buffer) => {
     appendLogLines(state, chunk.toString('utf8'));
@@ -310,10 +332,27 @@ export async function startPrepareLlmRuntime(
         })
         .catch((err) => {
           state.prepareState = 'error';
-          state.stageText =
-            err instanceof Error
-              ? redactSensitiveText(err.message)
-              : '建立 LLM API 隧道失败';
+          if (err instanceof ColabAdapterError && err.details) {
+            const redactedLines = redactSensitiveText(err.details)
+              .split(/\r?\n/)
+              .map((line) => line.trim())
+              .filter(Boolean);
+            for (const line of redactedLines) {
+              state.logLines.push(`[TUNNEL] ${line}`);
+            }
+            if (state.logLines.length > 80) {
+              state.logLines = state.logLines.slice(-80);
+            }
+            const firstLine = redactedLines[0];
+            state.stageText = firstLine
+              ? `${redactSensitiveText(err.message)}：${firstLine}`
+              : redactSensitiveText(err.message);
+          } else {
+            state.stageText =
+              err instanceof Error
+                ? redactSensitiveText(err.message)
+                : '建立 LLM API 隧道失败';
+          }
           state.updatedAt = new Date().toISOString();
         });
     } else {

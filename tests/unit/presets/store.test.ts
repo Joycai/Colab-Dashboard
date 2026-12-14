@@ -212,4 +212,31 @@ describe('presets store', () => {
       }).success,
     ).toBe(false);
   });
+
+  it('serializes concurrent createPreset calls without losing updates', async () => {
+    const dir = await makeTempDir();
+    const inputs = ['并发模板 A', '并发模板 B', '并发模板 C', '并发模板 D'].map(
+      (name) =>
+        createPresetInputSchema.parse({
+          name,
+          acceleratorType: 'gpu',
+          acceleratorModel: 'L4',
+        }),
+    );
+
+    const created = await Promise.all(
+      inputs.map((input) => createPreset(input, dir)),
+    );
+    expect(created).toHaveLength(4);
+
+    const all = await listPresets(dir);
+    for (const item of created) {
+      expect(all.some((p) => p.id === item.id && p.name === item.name)).toBe(
+        true,
+      );
+    }
+
+    const files = await fs.readdir(dir);
+    expect(files).toEqual(['presets.json']);
+  });
 });

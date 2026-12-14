@@ -11,6 +11,7 @@ import { locateColabBinary } from '@/server/colab/locator';
 import { redactSensitiveText } from '@/server/colab/redactor';
 import { getServerEnv } from '@/server/config/env';
 import { readSettings } from '@/server/config/settings-store';
+import { registerProcessCleanup } from '@/server/process/cleanup';
 
 interface ManagedTunnel {
   sessionName: string;
@@ -26,6 +27,7 @@ interface ManagedTunnel {
 
 interface TunnelGlobalStore {
   tunnels: Map<string, ManagedTunnel>;
+  inFlight: Map<string, Promise<StudioTunnelStatus>>;
 }
 
 const globalForTunnels = globalThis as typeof globalThis & {
@@ -36,8 +38,10 @@ function getTunnelStore(): TunnelGlobalStore {
   if (!globalForTunnels.__colabDashboardStudioTunnels) {
     globalForTunnels.__colabDashboardStudioTunnels = {
       tunnels: new Map(),
+      inFlight: new Map(),
     };
   }
+  registerProcessCleanup('studio-tunnels', closeAllStudioTunnels);
   return globalForTunnels.__colabDashboardStudioTunnels;
 }
 
@@ -227,163 +231,191 @@ export async function ensureStudioTunnel(
     return toPublicTunnelStatus(mockEntry);
   }
 
-  if (
-    existing &&
-    existing.mode === 'real' &&
-    existing.child &&
-    existing.child.exitCode === null
-  ) {
-    const portOpen = await isTcpPortOpen(existing.localPort);
-    if (portOpen) {
-      existing.status = 'connected';
-      existing.comfyReady = await probeComfyHttp(existing.localUrl, 2_000);
-      existing.error = undefined;
-      existing.updatedAt = new Date().toISOString();
-      return toPublicTunnelStatus(existing);
-    }
-    terminateProcess(existing.child);
-    store.tunnels.delete(sessionName);
+  const pending = store.inFlight.get(sessionName);
+  if (pending) {
+    return pending;
   }
 
-  const sshPubKey = await findColabSshPublicKey();
-  if (!sshPubKey) {
-    throw new ColabAdapterError(
-      'CLI_EXEC_ERROR',
-      '未找到 SSH 公钥，无法建立到 Colab 的隧道',
+  const connectPromise = (async (): Promise<StudioTunnelStatus> => {
+    const currentExisting = store.tunnels.get(sessionName);
+    if (
+      currentExisting &&
+      currentExisting.mode === 'real' &&
+      currentExisting.child &&
+      currentExisting.child.exitCode === null
+    ) {
+      const portOpen = await isTcpPortOpen(currentExisting.localPort);
+      if (portOpen) {
+        currentExisting.status = 'connected';
+        currentExisting.comfyReady = await probeComfyHttp(
+          currentExisting.localUrl,
+          2_000,
+        );
+        currentExisting.error = undefined;
+        currentExisting.updatedAt = new Date().toISOString();
+        return toPublicTunnelStatus(currentExisting);
+      }
+      terminateProcess(currentExisting.child);
+      store.tunnels.delete(sessionName);
+    }
+
+    const sshPubKey = await findColabSshPublicKey();
+    if (!sshPubKey) {
+      throw new ColabAdapterError(
+        'CLI_EXEC_ERROR',
+        '未找到 SSH 公钥，无法建立到 Colab 的隧道',
+        {
+          details:
+            '请在终端执行 ssh-keygen -t ed25519 -N "" -f ~/.ssh/id_ed25519 生成密钥后重试（colab ssh 需读取 ~/.ssh/id_ed25519.pub 或 id_ecdsa.pub）',
+        },
+      );
+    }
+
+    const settings = await readSettings();
+    const located = await locateColabBinary({
+      customCliPath: settings.customCliPath,
+      envCliPath: envCfg.colabCliPath,
+    });
+
+    if (!located.found || !located.binaryPath) {
+      throw new ColabAdapterError(
+        'CLI_NOT_FOUND',
+        located.error ?? '未找到可用的 colab CLI 可执行文件',
+      );
+    }
+
+    const proxyCommand = buildSafeColabProxyCommand(
+      located.binaryPath,
+      sessionName,
+    );
+    const localPort = await allocateLoopbackPort();
+    const localUrl = `http://127.0.0.1:${localPort}`;
+
+    let stderrTail = '';
+    const child = spawn(
+      'ssh',
+      [
+        '-N',
+        '-T',
+        '-L',
+        `127.0.0.1:${localPort}:127.0.0.1:8188`,
+        '-o',
+        `ProxyCommand=${proxyCommand}`,
+        '-o',
+        'ExitOnForwardFailure=yes',
+        '-o',
+        'ServerAliveInterval=30',
+        '-o',
+        'ServerAliveCountMax=3',
+        '-o',
+        'StrictHostKeyChecking=no',
+        '-o',
+        'UserKnownHostsFile=/dev/null',
+        'root@colab',
+      ],
       {
-        details:
-          '请在终端执行 ssh-keygen -t ed25519 -N "" -f ~/.ssh/id_ed25519 生成密钥后重试（colab ssh 需读取 ~/.ssh/id_ed25519.pub 或 id_ecdsa.pub）',
+        shell: false,
+        stdio: ['ignore', 'ignore', 'pipe'],
+        env: {
+          ...process.env,
+          NO_COLOR: '1',
+        },
       },
     );
-  }
 
-  const settings = await readSettings();
-  const located = await locateColabBinary({
-    customCliPath: settings.customCliPath,
-    envCliPath: envCfg.colabCliPath,
-  });
+    const entry: ManagedTunnel = {
+      sessionName,
+      mode: 'real',
+      localPort,
+      localUrl,
+      child,
+      status: 'connecting',
+      comfyReady: false,
+      updatedAt: new Date().toISOString(),
+    };
+    store.tunnels.set(sessionName, entry);
 
-  if (!located.found || !located.binaryPath) {
+    child.stderr?.on('data', (chunk: Buffer) => {
+      const next = `${stderrTail}${chunk.toString('utf8')}`;
+      stderrTail = next.slice(-4096);
+    });
+
+    child.on('error', (err) => {
+      entry.status = 'error';
+      entry.comfyReady = false;
+      entry.error = redactSensitiveText(err.message);
+      entry.updatedAt = new Date().toISOString();
+    });
+
+    child.on('close', (code) => {
+      if (entry.status !== 'error') {
+        entry.status = 'error';
+      }
+      entry.comfyReady = false;
+      entry.error =
+        entry.error ??
+        (redactSensitiveText(stderrTail).trim() ||
+          `SSH 隧道已关闭（exit ${code ?? 'unknown'}）`);
+      entry.updatedAt = new Date().toISOString();
+    });
+
+    // Wait up to 12s for local SSH forward listener to open
+    const deadline = Date.now() + 12_000;
+    while (Date.now() < deadline) {
+      if (store.tunnels.get(sessionName) !== entry) {
+        terminateProcess(child);
+        throw new ColabAdapterError('CLI_EXEC_ERROR', 'SSH 隧道在建立过程中已被关闭');
+      }
+
+      if (child.exitCode !== null) {
+        const msg =
+          redactSensitiveText(stderrTail).trim() ||
+          `SSH 隧道启动失败（exit ${child.exitCode}）`;
+        entry.status = 'error';
+        entry.error = msg;
+        entry.updatedAt = new Date().toISOString();
+        throw new ColabAdapterError('CLI_EXEC_ERROR', '建立 SSH 本地隧道失败', {
+          details: msg,
+        });
+      }
+
+      const open = await isTcpPortOpen(localPort, 600);
+      if (open) {
+        entry.status = 'connected';
+        entry.comfyReady = await probeComfyHttp(localUrl, 1_500);
+        entry.error = undefined;
+        entry.updatedAt = new Date().toISOString();
+        return toPublicTunnelStatus(entry);
+      }
+      await new Promise((r) => setTimeout(r, 350));
+    }
+
+    terminateProcess(child);
+    if (store.tunnels.get(sessionName) === entry) {
+      store.tunnels.delete(sessionName);
+    }
     throw new ColabAdapterError(
-      'CLI_NOT_FOUND',
-      located.error ?? '未找到可用的 colab CLI 可执行文件',
-    );
-  }
-
-  const proxyCommand = buildSafeColabProxyCommand(
-    located.binaryPath,
-    sessionName,
-  );
-  const localPort = await allocateLoopbackPort();
-  const localUrl = `http://127.0.0.1:${localPort}`;
-
-  let stderrTail = '';
-  const child = spawn(
-    'ssh',
-    [
-      '-N',
-      '-T',
-      '-L',
-      `127.0.0.1:${localPort}:127.0.0.1:8188`,
-      '-o',
-      `ProxyCommand=${proxyCommand}`,
-      '-o',
-      'ExitOnForwardFailure=yes',
-      '-o',
-      'ServerAliveInterval=30',
-      '-o',
-      'ServerAliveCountMax=3',
-      '-o',
-      'StrictHostKeyChecking=no',
-      '-o',
-      'UserKnownHostsFile=/dev/null',
-      'root@colab',
-    ],
-    {
-      shell: false,
-      stdio: ['ignore', 'pipe', 'pipe'],
-      env: {
-        ...process.env,
-        NO_COLOR: '1',
+      'TIMEOUT',
+      '建立到 Colab 实例的 SSH 端口转发隧道超时',
+      {
+        details: redactSensitiveText(stderrTail).trim() || undefined,
       },
-    },
-  );
+    );
+  })();
 
-  const entry: ManagedTunnel = {
-    sessionName,
-    mode: 'real',
-    localPort,
-    localUrl,
-    child,
-    status: 'connecting',
-    comfyReady: false,
-    updatedAt: new Date().toISOString(),
-  };
-  store.tunnels.set(sessionName, entry);
-
-  child.stderr?.on('data', (chunk: Buffer) => {
-    const next = `${stderrTail}${chunk.toString('utf8')}`;
-    stderrTail = next.slice(-4096);
-  });
-
-  child.on('error', (err) => {
-    entry.status = 'error';
-    entry.comfyReady = false;
-    entry.error = redactSensitiveText(err.message);
-    entry.updatedAt = new Date().toISOString();
-  });
-
-  child.on('close', (code) => {
-    if (entry.status !== 'error') {
-      entry.status = 'error';
+  store.inFlight.set(sessionName, connectPromise);
+  try {
+    return await connectPromise;
+  } finally {
+    if (store.inFlight.get(sessionName) === connectPromise) {
+      store.inFlight.delete(sessionName);
     }
-    entry.comfyReady = false;
-    entry.error =
-      entry.error ??
-      (redactSensitiveText(stderrTail).trim() ||
-        `SSH 隧道已关闭（exit ${code ?? 'unknown'}）`);
-    entry.updatedAt = new Date().toISOString();
-  });
-
-  // Wait up to 12s for local SSH forward listener to open
-  const deadline = Date.now() + 12_000;
-  while (Date.now() < deadline) {
-    if (child.exitCode !== null) {
-      const msg =
-        redactSensitiveText(stderrTail).trim() ||
-        `SSH 隧道启动失败（exit ${child.exitCode}）`;
-      entry.status = 'error';
-      entry.error = msg;
-      entry.updatedAt = new Date().toISOString();
-      throw new ColabAdapterError('CLI_EXEC_ERROR', '建立 SSH 本地隧道失败', {
-        details: msg,
-      });
-    }
-
-    const open = await isTcpPortOpen(localPort, 600);
-    if (open) {
-      entry.status = 'connected';
-      entry.comfyReady = await probeComfyHttp(localUrl, 1_500);
-      entry.error = undefined;
-      entry.updatedAt = new Date().toISOString();
-      return toPublicTunnelStatus(entry);
-    }
-    await new Promise((r) => setTimeout(r, 350));
   }
-
-  terminateProcess(child);
-  store.tunnels.delete(sessionName);
-  throw new ColabAdapterError(
-    'TIMEOUT',
-    '建立到 Colab 实例的 SSH 端口转发隧道超时',
-    {
-      details: redactSensitiveText(stderrTail).trim() || undefined,
-    },
-  );
 }
 
 export function closeStudioTunnel(sessionName: string): boolean {
   const store = getTunnelStore();
+  store.inFlight.delete(sessionName);
   const entry = store.tunnels.get(sessionName);
   if (!entry) {
     return false;
@@ -395,6 +427,7 @@ export function closeStudioTunnel(sessionName: string): boolean {
 
 export function closeAllStudioTunnels(): void {
   const store = getTunnelStore();
+  store.inFlight.clear();
   for (const entry of store.tunnels.values()) {
     terminateProcess(entry.child);
   }

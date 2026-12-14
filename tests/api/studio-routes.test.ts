@@ -178,6 +178,7 @@ describe('Plan 003 Studio API routes (mock mode)', () => {
       { params: Promise.resolve({ id: outputId }) },
     );
     expect(rangeRes.status).toBe(206);
+    expect(rangeRes.headers.get('x-content-type-options')).toBe('nosniff');
     expect(rangeRes.headers.get('content-range')).toMatch(/^bytes 0-63\/\d+$/);
     const partialBuf = Buffer.from(await rangeRes.arrayBuffer());
     expect(partialBuf.length).toBe(64);
@@ -280,6 +281,21 @@ describe('Plan 003 Studio API routes (mock mode)', () => {
     );
     expect(imgRes.status).toBe(200);
     expect(imgRes.headers.get('content-type')).toBe('image/png');
+    expect(imgRes.headers.get('x-content-type-options')).toBe('nosniff');
+
+    const emptyForm = new FormData();
+    emptyForm.append('file', new Blob([], { type: 'image/png' }), 'empty.png');
+    const emptyUploadRes = await postUploadRoute(
+      new Request('http://127.0.0.1:3000/api/studio/uploads', {
+        method: 'POST',
+        headers: {
+          host: '127.0.0.1:3000',
+          origin: 'http://127.0.0.1:3000',
+        },
+        body: emptyForm,
+      }),
+    );
+    expect(emptyUploadRes.status).toBe(400);
 
     const listImageRes = await getJobsRoute(
       new Request('http://127.0.0.1:3000/api/studio/jobs?modality=image'),

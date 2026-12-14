@@ -44,4 +44,21 @@ describe('settings-store', () => {
     const files = await fs.readdir(dir);
     expect(files).toEqual(['settings.json']);
   });
+
+  it('serializes concurrent writeSettings calls without temp residue', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'colab-settings-'));
+    tempDirs.push(dir);
+
+    await Promise.all([
+      writeSettings({ customCliPath: '/usr/local/bin/colab-1' }, dir),
+      writeSettings({ customCliPath: '/usr/local/bin/colab-2' }, dir),
+      writeSettings({ customCliPath: '/usr/local/bin/colab-3' }, dir),
+    ]);
+
+    const reloaded = await readSettings(dir);
+    expect(reloaded.customCliPath).toBe('/usr/local/bin/colab-3');
+
+    const files = await fs.readdir(dir);
+    expect(files).toEqual(['settings.json']);
+  });
 });

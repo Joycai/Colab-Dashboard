@@ -22,6 +22,15 @@ function getSettingsFilePath(dataDir?: string): string {
   return path.join(resolvedDir, 'settings.json');
 }
 
+// Serialize concurrent writes to settings.json within this process.
+let writeQueue: Promise<unknown> = Promise.resolve();
+
+function enqueueSettingsTask<T>(task: () => Promise<T>): Promise<T> {
+  const run = writeQueue.then(task, task);
+  writeQueue = run.catch(() => undefined);
+  return run;
+}
+
 export async function readSettings(dataDir?: string): Promise<DashboardSettings> {
   const filePath = getSettingsFilePath(dataDir);
   try {
@@ -45,32 +54,34 @@ export async function writeSettings(
   next: Partial<Pick<DashboardSettings, 'customCliPath'>>,
   dataDir?: string,
 ): Promise<DashboardSettings> {
-  const filePath = getSettingsFilePath(dataDir);
-  const dir = path.dirname(filePath);
-  await fs.mkdir(dir, { recursive: true });
+  return enqueueSettingsTask(async () => {
+    const filePath = getSettingsFilePath(dataDir);
+    const dir = path.dirname(filePath);
+    await fs.mkdir(dir, { recursive: true });
 
-  const current = await readSettings(dataDir);
-  const merged = settingsFileSchema.parse({
-    schemaVersion: 1,
-    customCliPath:
-      next.customCliPath !== undefined
-        ? next.customCliPath
-        : current.customCliPath,
+    const current = await readSettings(dataDir);
+    const merged = settingsFileSchema.parse({
+      schemaVersion: 1,
+      customCliPath:
+        next.customCliPath !== undefined
+          ? next.customCliPath
+          : current.customCliPath,
+    });
+
+    const tmpPath = path.join(
+      dir,
+      `.settings.${process.pid}.${randomUUID()}.tmp`,
+    );
+    const payload = `${JSON.stringify(merged, null, 2)}\n`;
+
+    try {
+      await fs.writeFile(tmpPath, payload, { encoding: 'utf8', mode: 0o600 });
+      await fs.rename(tmpPath, filePath);
+    } catch (err) {
+      await fs.rm(tmpPath, { force: true }).catch(() => undefined);
+      throw err;
+    }
+
+    return merged;
   });
-
-  const tmpPath = path.join(
-    dir,
-    `.settings.${process.pid}.${randomUUID()}.tmp`,
-  );
-  const payload = `${JSON.stringify(merged, null, 2)}\n`;
-
-  try {
-    await fs.writeFile(tmpPath, payload, { encoding: 'utf8', mode: 0o600 });
-    await fs.rename(tmpPath, filePath);
-  } catch (err) {
-    await fs.rm(tmpPath, { force: true }).catch(() => undefined);
-    throw err;
-  }
-
-  return merged;
 }

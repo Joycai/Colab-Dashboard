@@ -5,6 +5,7 @@ import {
   okJson,
 } from '@/server/http/response';
 import {
+  MAX_VIDEO_UPLOAD_BYTES,
   saveUploadedInputAsset,
   toPublicAsset,
 } from '@/server/studio/asset-store';
@@ -21,6 +22,12 @@ export async function POST(request: Request) {
     const rawFile = formData.get('file');
     if (!rawFile || !(rawFile instanceof Blob)) {
       return errorJson('INVALID_INPUT', '请通过 file 字段上传参考图片或视频', 400);
+    }
+    if (rawFile.size === 0) {
+      return errorJson('INVALID_INPUT', '上传文件不能为空', 400);
+    }
+    if (rawFile.size > MAX_VIDEO_UPLOAD_BYTES) {
+      return errorJson('INVALID_INPUT', '上传文件大小不能超过 100 MB', 400);
     }
 
     const arrayBuffer = await rawFile.arrayBuffer();

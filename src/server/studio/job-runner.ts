@@ -28,11 +28,13 @@ import { ColabAdapterError } from '@/server/colab/errors';
 import { redactSensitiveText } from '@/server/colab/redactor';
 import { getServerEnv } from '@/server/config/env';
 import {
+  clearJobLiveProgress,
   createJobRecord,
   getAssetsByIds,
   getAssetWithAbsolutePath,
   getRawJobById,
   saveOutputAsset,
+  setJobLiveProgress,
   updateJobRecord,
 } from './asset-store';
 import {
@@ -485,7 +487,6 @@ async function waitForComfyPromptCompletion(
   jobId: string,
   startedAt: number,
   signal: AbortSignal,
-  dataDir?: string,
 ) {
   const deadline = Date.now() + 45 * 60 * 1000;
   while (Date.now() < deadline) {
@@ -507,18 +508,13 @@ async function waitForComfyPromptCompletion(
     const queue = await getComfyQueue(baseUrl);
     const elapsedSec = Number(((Date.now() - startedAt) / 1000).toFixed(1));
     const runningHere = queue.runningPromptIds.includes(promptId);
-    await updateJobRecord(
-      jobId,
-      (cur) => ({
-        ...cur,
-        elapsedSec,
-        progressText: runningHere
-          ? `ComfyUI 采样生成中（已耗时 ${elapsedSec.toFixed(0)}s）…`
-          : `ComfyUI 队列排队中（待处理 ${queue.pendingCount}，已等待 ${elapsedSec.toFixed(0)}s）…`,
-        updatedAt: new Date().toISOString(),
-      }),
-      dataDir,
-    );
+    setJobLiveProgress(jobId, {
+      elapsedSec,
+      progressText: runningHere
+        ? `ComfyUI 采样生成中（已耗时 ${elapsedSec.toFixed(0)}s）…`
+        : `ComfyUI 队列排队中（待处理 ${queue.pendingCount}，已等待 ${elapsedSec.toFixed(0)}s）…`,
+      updatedAt: new Date().toISOString(),
+    });
 
     await new Promise<void>((resolve, reject) => {
       const timer = setTimeout(() => {
@@ -637,7 +633,6 @@ async function executeRealStudioJob(
           jobId,
           startedAt,
           signal,
-          dataDir,
         );
       };
     } else if (request.params.modelId === 'minimax-h3-image') {
@@ -684,7 +679,6 @@ async function executeRealStudioJob(
           jobId,
           startedAt,
           signal,
-          dataDir,
         );
       };
     } else {
@@ -747,7 +741,6 @@ async function executeRealStudioJob(
           jobId,
           startedAt,
           signal,
-          dataDir,
         );
       };
     }
@@ -880,6 +873,7 @@ async function executeRealStudioJob(
       dataDir,
     );
   } finally {
+    clearJobLiveProgress(jobId);
     getJobsStore().activeHandles.delete(jobId);
   }
 }

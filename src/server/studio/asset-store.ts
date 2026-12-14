@@ -16,8 +16,47 @@ import {
 import { ColabAdapterError } from '@/server/colab/errors';
 import { getServerEnv } from '@/server/config/env';
 
-const MAX_IMAGE_UPLOAD_BYTES = 15 * 1024 * 1024; // 15 MiB
-const MAX_VIDEO_UPLOAD_BYTES = 100 * 1024 * 1024; // 100 MiB
+export const MAX_IMAGE_UPLOAD_BYTES = 15 * 1024 * 1024; // 15 MiB
+export const MAX_VIDEO_UPLOAD_BYTES = 100 * 1024 * 1024; // 100 MiB
+
+const TERMINAL_JOB_STATUSES = new Set(['succeeded', 'failed', 'cancelled']);
+
+interface JobLiveProgress {
+  elapsedSec?: number;
+  progressText?: string;
+  updatedAt: string;
+}
+
+const globalForLiveProgress = globalThis as typeof globalThis & {
+  __colabDashboardStudioLiveProgress?: Map<string, JobLiveProgress>;
+};
+
+function getLiveProgressStore(): Map<string, JobLiveProgress> {
+  if (!globalForLiveProgress.__colabDashboardStudioLiveProgress) {
+    globalForLiveProgress.__colabDashboardStudioLiveProgress = new Map();
+  }
+  return globalForLiveProgress.__colabDashboardStudioLiveProgress;
+}
+
+export function setJobLiveProgress(
+  jobId: string,
+  progress: { elapsedSec?: number; progressText?: string; updatedAt?: string },
+): void {
+  if (!uuidSchema.safeParse(jobId).success) {
+    return;
+  }
+  const store = getLiveProgressStore();
+  const prev = store.get(jobId);
+  store.set(jobId, {
+    elapsedSec: progress.elapsedSec ?? prev?.elapsedSec,
+    progressText: progress.progressText ?? prev?.progressText,
+    updatedAt: progress.updatedAt ?? new Date().toISOString(),
+  });
+}
+
+export function clearJobLiveProgress(jobId: string): void {
+  getLiveProgressStore().delete(jobId);
+}
 
 const uuidSchema = z.string().uuid();
 
@@ -185,8 +224,23 @@ export function toPublicJob(
   assetMap: Map<string, StudioAssetRecord>,
 ): PublicStudioJob {
   const { inputAssetIds, outputAssetIds, ...rest } = job;
+  const live = !TERMINAL_JOB_STATUSES.has(job.status)
+    ? getLiveProgressStore().get(job.id)
+    : undefined;
   return {
     ...rest,
+    ...(live
+      ? {
+          ...(live.elapsedSec !== undefined
+            ? { elapsedSec: live.elapsedSec }
+            : {}),
+          ...(live.progressText !== undefined
+            ? { progressText: live.progressText }
+            : {}),
+          updatedAt:
+            live.updatedAt > job.updatedAt ? live.updatedAt : job.updatedAt,
+        }
+      : {}),
     inputAssets: inputAssetIds
       .map((id) => assetMap.get(id))
       .filter((item): item is StudioAssetRecord => Boolean(item))
@@ -388,6 +442,9 @@ export async function updateJobRecord(
     }
     const updated = updater(store.jobs[index]);
     store.jobs[index] = updated;
+    if (TERMINAL_JOB_STATUSES.has(updated.status)) {
+      clearJobLiveProgress(jobId);
+    }
     await writeStoreUnsafe(store, dataDir);
     const assetMap = new Map(store.assets.map((item) => [item.id, item]));
     return toPublicJob(updated, assetMap);
@@ -486,6 +543,7 @@ export async function deleteJobRecord(
   });
 
   if (removed) {
+    clearJobLiveProgress(jobId);
     await fs
       .rm(deletedOutputsDir, { recursive: true, force: true })
       .catch(() => undefined);
