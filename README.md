@@ -137,6 +137,24 @@ pnpm test:watch  # Run Vitest in watch mode
 
 ---
 
+## Recommended Agent Skills
+
+Local Agent skill files (`.agents/skills/`, `.claude/`, `skills-lock.json`) are gitignored. If you develop with AI coding agents, consider installing the following skills:
+
+| Skill | Source | Purpose |
+|---|---|---|
+| `modern-web-guidance` | [`GoogleChrome/modern-web-guidance`](https://github.com/GoogleChrome/modern-web-guidance) | Modern HTML/CSS and client-side Web API best practices |
+| `nextjs-app-router-patterns` | [`wshobson/agents`](https://github.com/wshobson/agents) | Next.js 14+ App Router patterns (Server Components, streaming, data fetching) |
+| `tailwindcss-advanced-layouts` | [`JosiahSiegel/claude-plugin-marketplace`](https://github.com/JosiahSiegel/claude-plugin-marketplace) | Tailwind CSS v4 Grid, Flexbox, and container-query layout patterns |
+
+```bash
+npx skills add GoogleChrome/modern-web-guidance --skill modern-web-guidance
+npx skills add wshobson/agents --skill nextjs-app-router-patterns
+npx skills add JosiahSiegel/claude-plugin-marketplace --skill tailwindcss-advanced-layouts
+```
+
+---
+
 ## Security & Engineering Invariants
 
 Detailed rules are documented in [`AGENTS.md`](AGENTS.md) and [`agent-invariants.md`](docs/architecture/agent-invariants.md):

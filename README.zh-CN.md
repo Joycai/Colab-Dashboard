@@ -137,6 +137,24 @@ pnpm test:watch  # 以监听模式运行 Vitest
 
 ---
 
+## 推荐安装的 Agent Skills
+
+本地 Agent 技能文件（`.agents/skills/`、`.claude/`、`skills-lock.json`）已加入 `.gitignore`，不纳入版本控制。使用 AI 编码 Agent 参与开发时，推荐按需安装以下技能：
+
+| Skill | 来源仓库 | 用途说明 |
+|---|---|---|
+| `modern-web-guidance` | [`GoogleChrome/modern-web-guidance`](https://github.com/GoogleChrome/modern-web-guidance) | 现代 HTML/CSS 与客户端 Web API 最佳实践 |
+| `nextjs-app-router-patterns` | [`wshobson/agents`](https://github.com/wshobson/agents) | Next.js 14+ App Router 开发模式（Server Components、流式渲染、数据获取） |
+| `tailwindcss-advanced-layouts` | [`JosiahSiegel/claude-plugin-marketplace`](https://github.com/JosiahSiegel/claude-plugin-marketplace) | Tailwind CSS v4 Grid、Flexbox 与容器查询等高级布局技巧 |
+
+```bash
+npx skills add GoogleChrome/modern-web-guidance --skill modern-web-guidance
+npx skills add wshobson/agents --skill nextjs-app-router-patterns
+npx skills add JosiahSiegel/claude-plugin-marketplace --skill tailwindcss-advanced-layouts
+```
+
+---
+
 ## 安全边界与工程不变量
 
 详细规则请阅读 [`AGENTS.md`](AGENTS.md) 与 [`agent-invariants.md`](docs/architecture/agent-invariants.md)：
