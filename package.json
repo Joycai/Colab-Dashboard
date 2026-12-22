@@ -10,7 +10,11 @@
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "tauri": "tauri",
+    "desktop:prepare": "node scripts/prepare-tauri-sidecar.mjs",
+    "desktop:dev": "tauri dev",
+    "desktop:build": "node scripts/prepare-tauri-sidecar.mjs && tauri build"
   },
   "dependencies": {
     "lucide-react": "^0.511.0",
@@ -23,6 +27,7 @@
   "devDependencies": {
     "@eslint/eslintrc": "^3.3.0",
     "@tailwindcss/postcss": "^4.1.0",
+    "@tauri-apps/cli": "^2.13.1",
     "@types/node": "^22.0.0",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",

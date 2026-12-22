@@ -9,6 +9,10 @@ import { extractOAuthUrl } from '@/server/colab/parsers';
 import { redactSensitiveText } from '@/server/colab/redactor';
 import { getServerEnv } from '@/server/config/env';
 import { readSettings } from '@/server/config/settings-store';
+import {
+  registerProcessCleanup,
+  terminateChildProcess,
+} from '@/server/process/cleanup';
 
 const MOUNT_TTL_MS = 5 * 60 * 1000;
 const START_WAIT_MS = 12_000;
@@ -43,28 +47,10 @@ function getDriveMountStore(): DriveMountGlobalStore {
       mountedSessions: new Set(),
     };
   }
+  registerProcessCleanup('studio-drive-mount', () => {
+    cleanupActiveMount();
+  });
   return globalForDriveMount.__colabDashboardDriveMountState;
-}
-
-function terminateChild(child: ChildProcess): void {
-  if (child.killed || child.exitCode !== null) {
-    return;
-  }
-  try {
-    child.kill('SIGTERM');
-    const forceTimer = setTimeout(() => {
-      if (child.exitCode === null) {
-        try {
-          child.kill('SIGKILL');
-        } catch {
-          // ignore
-        }
-      }
-    }, 2_000);
-    forceTimer.unref();
-  } catch {
-    // ignore
-  }
 }
 
 function cleanupActiveMount(expectedId?: string): boolean {
@@ -77,7 +63,7 @@ function cleanupActiveMount(expectedId?: string): boolean {
     return false;
   }
   clearTimeout(active.ttlTimer);
-  terminateChild(active.child);
+  terminateChildProcess(active.child);
   store.activeSession = null;
   return true;
 }

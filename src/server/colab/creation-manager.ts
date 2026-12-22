@@ -1,6 +1,10 @@
 import 'server-only';
 import { type ChildProcess, spawn } from 'node:child_process';
 import type { ColabInstance, CreateInstanceInput } from '@/lib/schemas/instance';
+import {
+  registerProcessCleanup,
+  terminateChildProcess,
+} from '@/server/process/cleanup';
 import { ColabAdapterError } from './errors';
 import { runColabCommand } from './exec';
 import { isExpiredAuthOutput, isUnauthenticatedOutput } from './parsers';
@@ -48,6 +52,9 @@ function getCreationStore(): CreationGlobalStore {
       mockDelayMs: DEFAULT_MOCK_ASYNC_CREATE_DELAY_MS,
     };
   }
+  registerProcessCleanup('colab-creations', () => {
+    resetCreationManagerState();
+  });
   return globalForCreation.__colabDashboardCreationState;
 }
 
@@ -57,27 +64,6 @@ export function setMockAsyncCreateDelayMs(ms: number): void {
 
 export function getMockAsyncCreateDelayMs(): number {
   return getCreationStore().mockDelayMs;
-}
-
-function terminateChildProcess(child: ChildProcess): void {
-  if (child.killed || child.exitCode !== null) {
-    return;
-  }
-  try {
-    child.kill('SIGTERM');
-    const forceTimer = setTimeout(() => {
-      if (child.exitCode === null) {
-        try {
-          child.kill('SIGKILL');
-        } catch {
-          // ignore
-        }
-      }
-    }, 2_000);
-    forceTimer.unref();
-  } catch {
-    // ignore
-  }
 }
 
 export function resetCreationManagerState(): void {

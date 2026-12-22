@@ -27,5 +27,13 @@ data/
 .idea/
 .vscode/*
 !.vscode/extensions.json
-.claude/worktrees/
+.claude/
+.agents/skills/
+skills-lock.json
 .codex/local/
+
+# Tauri desktop build & sidecar artifacts
+src-tauri/target/
+src-tauri/binaries/
+src-tauri/resources/standalone/
+src-tauri/gen/

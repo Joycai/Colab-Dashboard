@@ -7,11 +7,14 @@ import path from 'node:path';
 import { SESSION_NAME_REGEX } from '@/lib/schemas/common';
 import type { StudioTunnelStatus } from '@/lib/schemas/studio';
 import { ColabAdapterError } from '@/server/colab/errors';
-import { locateColabBinary } from '@/server/colab/locator';
+import { locateColabBinary, locateSshBinary } from '@/server/colab/locator';
 import { redactSensitiveText } from '@/server/colab/redactor';
 import { getServerEnv } from '@/server/config/env';
 import { readSettings } from '@/server/config/settings-store';
-import { registerProcessCleanup } from '@/server/process/cleanup';
+import {
+  registerProcessCleanup,
+  terminateChildProcess,
+} from '@/server/process/cleanup';
 
 interface ManagedTunnel {
   sessionName: string;
@@ -137,27 +140,6 @@ export async function probeComfyHttp(
   }
 }
 
-function terminateProcess(child: ChildProcess | null): void {
-  if (!child || child.killed || child.exitCode !== null) {
-    return;
-  }
-  try {
-    child.kill('SIGTERM');
-    const timer = setTimeout(() => {
-      if (child.exitCode === null) {
-        try {
-          child.kill('SIGKILL');
-        } catch {
-          // ignore
-        }
-      }
-    }, 2_000);
-    timer.unref();
-  } catch {
-    // ignore
-  }
-}
-
 function toPublicTunnelStatus(entry: ManagedTunnel): StudioTunnelStatus {
   return {
     sessionName: entry.sessionName,
@@ -255,7 +237,7 @@ export async function ensureStudioTunnel(
         currentExisting.updatedAt = new Date().toISOString();
         return toPublicTunnelStatus(currentExisting);
       }
-      terminateProcess(currentExisting.child);
+      terminateChildProcess(currentExisting.child);
       store.tunnels.delete(sessionName);
     }
 
@@ -291,9 +273,10 @@ export async function ensureStudioTunnel(
     const localPort = await allocateLoopbackPort();
     const localUrl = `http://127.0.0.1:${localPort}`;
 
+    const sshBinary = await locateSshBinary();
     let stderrTail = '';
     const child = spawn(
-      'ssh',
+      sshBinary,
       [
         '-N',
         '-T',
@@ -363,7 +346,7 @@ export async function ensureStudioTunnel(
     const deadline = Date.now() + 12_000;
     while (Date.now() < deadline) {
       if (store.tunnels.get(sessionName) !== entry) {
-        terminateProcess(child);
+        terminateChildProcess(child);
         throw new ColabAdapterError('CLI_EXEC_ERROR', 'SSH 隧道在建立过程中已被关闭');
       }
 
@@ -390,7 +373,7 @@ export async function ensureStudioTunnel(
       await new Promise((r) => setTimeout(r, 350));
     }
 
-    terminateProcess(child);
+    terminateChildProcess(child);
     if (store.tunnels.get(sessionName) === entry) {
       store.tunnels.delete(sessionName);
     }
@@ -420,7 +403,7 @@ export function closeStudioTunnel(sessionName: string): boolean {
   if (!entry) {
     return false;
   }
-  terminateProcess(entry.child);
+  terminateChildProcess(entry.child);
   store.tunnels.delete(sessionName);
   return true;
 }
@@ -429,7 +412,7 @@ export function closeAllStudioTunnels(): void {
   const store = getTunnelStore();
   store.inFlight.clear();
   for (const entry of store.tunnels.values()) {
-    terminateProcess(entry.child);
+    terminateChildProcess(entry.child);
   }
   store.tunnels.clear();
 }
