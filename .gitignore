@@ -29,3 +29,9 @@ data/
 !.vscode/extensions.json
 .claude/worktrees/
 .codex/local/
+
+# Tauri desktop build & sidecar artifacts
+src-tauri/target/
+src-tauri/binaries/
+src-tauri/resources/standalone/
+src-tauri/gen/

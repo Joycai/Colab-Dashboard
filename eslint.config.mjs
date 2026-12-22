@@ -16,6 +16,7 @@ const eslintConfig = [
       "node_modules/**",
       ".local-data/**",
       "coverage/**",
+      "src-tauri/**",
       "next-env.d.ts",
     ],
   },

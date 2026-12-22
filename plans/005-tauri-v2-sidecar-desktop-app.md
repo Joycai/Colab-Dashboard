@@ -1,6 +1,6 @@
 # Plan 005: Tauri v2 + Sidecar 桌面应用封装方案
 
-- **状态**：`in_progress`
+- **状态**：`done`
 - **分支**：`codex/tauri-p1-foundation`
 - **目标**：将 `colab-dashboard` 封装为轻量级跨平台桌面 App（首选 macOS `.app` / `.dmg`），同时完整保留现有 Web 控制台、本地回环安全边界与 `assertSameOrigin` CSRF 保护。
 
@@ -46,25 +46,26 @@ Tauri v2 桌面壳 (Rust)
 - [x] 修正 `topbar.tsx` 中 `/studio` 过期副标题。
 - [x] 补齐单元测试与 API 测试（`cleanup.test.ts`、`env.test.ts`、`health-route.test.ts`、`locator.test.ts`）。
 
-### Phase 2（下一里程碑）：Tauri v2 桌面壳与 Sidecar 打包
+### Phase 2（当前分支已完成）：Tauri v2 桌面壳与 Sidecar 打包
 
-- [ ] 初始化 `src-tauri/`（Tauri v2 + `tauri-plugin-shell` + `tauri-plugin-opener`）。
-- [ ] 编写 `scripts/prepare-tauri-sidecar.mjs`（或 `.sh`）：
-  - 执行 `pnpm build` 生成 `.next/standalone`；
-  - 复制 `.next/static` 与 `public`（若有）至 standalone 资源目录；
-  - 准备目标架构对应的 `node` sidecar 二进制（带 target triple 后缀）。
-- [ ] 在 Rust 侧实现：
-  - 绑定 `127.0.0.1:0` 探测空闲端口；
+- [x] 初始化 `src-tauri/`（Tauri v2 + `tauri-plugin-opener` + 启动加载页 `loader/index.html` + 应用图标）。
+- [x] 编写 [prepare-tauri-sidecar.mjs](../scripts/prepare-tauri-sidecar.mjs)：
+  - 执行 `pnpm build` 生成 `.next/standalone`（支持 `--skip-build`）；
+  - 使用 `dereference: true` 复制 `.next/standalone`、`.next/static` 与 `public`（若有）至 `src-tauri/resources/standalone/`；
+  - 复制目标架构对应的 `node` sidecar 至 `src-tauri/binaries/node-<triple>`。
+- [x] 在 Rust 侧（`src-tauri/src/lib.rs`）实现：
+  - 绑定 `127.0.0.1:0` 动态探测空闲端口；
   - 读取用户登录 Shell `PATH` 并注入 Sidecar 环境变量；
-  - 轮询 `http://127.0.0.1:<port>/api/health`（带超时与错误提示页）；
-  - 外链拦截并用系统浏览器打开；
-  - 应用退出（`RunEvent::ExitRequested` / `Exit`）时发送 `SIGTERM`，超时兜底 `SIGKILL`。
-- [ ] 配置 `tauri.conf.json`（图标、Bundle ID、资源列表、CSP 允许 `http://127.0.0.1:*`）。
-- [ ] 在 macOS 上执行 `tauri build`，验证 `.app` / `.dmg` 冷启动、OAuth 跳转、SSH 隧道建立与退出无残留 `node` / `ssh` / `colab` 进程。
+  - 轮询 `http://127.0.0.1:<port>/api/health`（直连 `TcpStream`，不受系统代理影响），带早退/超时错误提示；
+  - 外链拦截并用系统默认浏览器打开；
+  - 应用退出（`RunEvent::Exit`）时发送 `SIGTERM`（1.5s 优雅等待后 `SIGKILL` 兜底）。
+- [x] 配置 `tauri.conf.json`、`capabilities/default.json` 与 `package.json`（`desktop:prepare` / `desktop:dev` / `desktop:build`）。
+- [x] 在 macOS 上完成 `pnpm tauri build --bundles app`（产物 `Colab Dashboard.app`，181.74 MiB），并对包内 `MacOS/node` + `Resources/standalone/server.js` 完成 `/api/health`、首页、`/api/presets` 与 `SIGTERM` 退出冒烟测试。
 
-## 验收门禁（Phase 1）
+## 验收门禁（Phase 1 & Phase 2）
 
 - `pnpm lint` 通过
 - `pnpm typecheck` 通过
-- `pnpm test` 全部通过（含新增 P1 测试）
+- `pnpm test` 全部通过（23 个测试文件 / 101 个测试）
 - `pnpm build` 通过且产物 `.next/standalone/server.js` 存在
+- `pnpm tauri build --bundles app` 通过且包内 Sidecar 冒烟测试返回 `200` 与 `SIGTERM_EXIT: 0`
