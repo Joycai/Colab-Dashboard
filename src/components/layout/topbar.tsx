@@ -23,7 +23,7 @@ const PAGE_META: Record<string, { title: string; subtitle: string }> = {
   },
   '/studio': {
     title: '创作工坊',
-    subtitle: '统一多模态生成工作台：支持 MiniMax-H3 音视频生成并预留图片工作台扩展',
+    subtitle: '统一多模态生成工作台：视频生成、4K 生图与换人/换装/一致性专项工作台',
   },
   '/llm': {
     title: 'LLM API 网关',

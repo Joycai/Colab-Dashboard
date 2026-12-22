@@ -170,3 +170,39 @@ export async function locateColabBinary(
     error: '未在 PATH 或常见安装目录找到可用的 colab CLI 可执行文件',
   };
 }
+
+export async function locateSshBinary(
+  options: {
+    pathEnv?: string;
+    extraFallbackDirs?: string[];
+  } = {},
+): Promise<string> {
+  const pathEnv = options.pathEnv ?? process.env.PATH ?? '';
+  const pathDirs = pathEnv
+    .split(path.delimiter)
+    .map((dir) => dir.trim())
+    .filter(Boolean);
+
+  for (const dir of pathDirs) {
+    const candidate = path.join(dir, 'ssh');
+    if (await isExecutableFile(candidate)) {
+      return path.normalize(candidate);
+    }
+  }
+
+  const fallbackDirs = [
+    ...(options.extraFallbackDirs ?? []),
+    '/usr/bin',
+    '/opt/homebrew/bin',
+    '/usr/local/bin',
+  ];
+
+  for (const dir of fallbackDirs) {
+    const candidate = path.join(dir, 'ssh');
+    if (await isExecutableFile(candidate)) {
+      return path.normalize(candidate);
+    }
+  }
+
+  return 'ssh';
+}

@@ -2,6 +2,10 @@ import 'server-only';
 import { type ChildProcess, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import type { AuthLoginResponse } from '@/lib/schemas/auth';
+import {
+  registerProcessCleanup,
+  terminateChildProcess,
+} from '@/server/process/cleanup';
 import { ColabAdapterError } from './errors';
 import { extractOAuthUrl } from './parsers';
 import { redactSensitiveText } from './redactor';
@@ -35,28 +39,10 @@ function getLoginStore(): LoginGlobalStore {
   if (!globalForLogin.__colabDashboardLoginState) {
     globalForLogin.__colabDashboardLoginState = { activeSession: null };
   }
+  registerProcessCleanup('colab-login', () => {
+    cleanupActiveSession();
+  });
   return globalForLogin.__colabDashboardLoginState;
-}
-
-function terminateChild(child: ChildProcess): void {
-  if (child.killed || child.exitCode !== null) {
-    return;
-  }
-  try {
-    child.kill('SIGTERM');
-    const forceTimer = setTimeout(() => {
-      if (child.exitCode === null) {
-        try {
-          child.kill('SIGKILL');
-        } catch {
-          // ignore
-        }
-      }
-    }, 2_000);
-    forceTimer.unref();
-  } catch {
-    // ignore
-  }
 }
 
 function cleanupActiveSession(expectedId?: string): boolean {
@@ -69,7 +55,7 @@ function cleanupActiveSession(expectedId?: string): boolean {
     return false;
   }
   clearTimeout(active.ttlTimer);
-  terminateChild(active.child);
+  terminateChildProcess(active.child);
   store.activeSession = null;
   return true;
 }

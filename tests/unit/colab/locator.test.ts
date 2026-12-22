@@ -4,6 +4,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   locateColabBinary,
+  locateSshBinary,
   validateExecutablePath,
 } from '@/server/colab/locator';
 
@@ -103,5 +104,25 @@ describe('colab binary locator', () => {
     expect(await validateExecutablePath('/tmp/bad\npath')).toMatchObject({
       valid: false,
     });
+  });
+
+  it('discovers ssh binary in PATH and extraFallbackDirs', async () => {
+    const root = await makeTempDir();
+    const pathDir = path.join(root, 'ssh-path');
+    const pathSsh = path.join(pathDir, 'ssh');
+    await createFakeExecutable(pathSsh);
+
+    expect(await locateSshBinary({ pathEnv: pathDir })).toBe(pathSsh);
+
+    const fallbackDir = path.join(root, 'ssh-fallback');
+    const fallbackSsh = path.join(fallbackDir, 'ssh');
+    await createFakeExecutable(fallbackSsh);
+
+    expect(
+      await locateSshBinary({
+        pathEnv: path.join(root, 'empty'),
+        extraFallbackDirs: [fallbackDir],
+      }),
+    ).toBe(fallbackSsh);
   });
 });
