@@ -1,5 +1,6 @@
 import 'server-only';
 import {
+  DEFAULT_GEMMA4_31B_WRITING_DEPLOYMENT,
   DEFAULT_HF_GGUF_LLM_DEPLOYMENT,
   DEFAULT_MINIMAX_H3_DEPLOYMENT,
   DEFAULT_MINIMAX_H3_IMAGE_DEPLOYMENT,
@@ -68,6 +69,21 @@ export function createBuiltinDeploymentPresets(
       pinned: true,
       isDefault: true,
       deployment: { ...DEFAULT_HF_GGUF_LLM_DEPLOYMENT },
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    },
+    {
+      id: 'preset-gemma4-31b-writing-deploy',
+      name: 'Gemma 4 31B 创意写作 (Abliterated GGUF)',
+      description:
+        'llama.cpp CUDA 部署 mradermacher/Gemma-4-31B-Abliterated-Uncensored-GGUF（Dense 31B 无审查版），32K 上下文、Drive 权重复用与本地 127.0.0.1 OpenAI API 隧道，适合长文与小说创作',
+      sessionNamePrefix: 'gemma4-write',
+      acceleratorType: 'gpu',
+      acceleratorModel: 'A100',
+      highMem: true,
+      pinned: true,
+      isDefault: true,
+      deployment: { ...DEFAULT_GEMMA4_31B_WRITING_DEPLOYMENT },
       createdAt: nowIso,
       updatedAt: nowIso,
     },

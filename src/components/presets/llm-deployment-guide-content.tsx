@@ -244,7 +244,7 @@ export function LlmDeploymentGuideContent({
               id="deployment-guide-title"
               className="text-base font-semibold text-slate-900"
             >
-              Hugging Face GGUF LLM · OpenAI API 部署工作台
+              {target.preset.name || 'Hugging Face GGUF LLM · OpenAI API 部署工作台'}
             </h1>
             <span className="rounded-md bg-slate-100 px-2 py-0.5 font-mono text-[11px] font-medium text-slate-700">
               llama-server CUDA
@@ -256,7 +256,7 @@ export function LlmDeploymentGuideContent({
             )}
           </div>
           <p className="mt-1 text-xs text-slate-500">
-            从 Hugging Face 拉取任意 GGUF 模型（默认 Qwen4-35B-A3B-Uncensored），缓存至 Google Drive 并通过本机 SSH 隧道提供 OpenAI API。
+            从 Hugging Face 拉取 <span className="font-mono">{safeConfig.hfRepoId}</span>，缓存至 Google Drive 并通过本机 SSH 隧道提供 OpenAI API。
           </p>
         </div>
         <button

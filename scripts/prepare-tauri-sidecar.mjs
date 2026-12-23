@@ -29,6 +29,159 @@ function detectTargetTriple() {
   return match[1];
 }
 
+function copyDereferenced(src, dest, isWindows, ancestors = new Set()) {
+  let stat;
+  try {
+    stat = fs.statSync(src);
+  } catch {
+    // Skip broken/dangling symlinks (e.g. unused optional platform targets).
+    return;
+  }
+
+  if (stat.isDirectory()) {
+    const real = fs.realpathSync(src);
+    if (ancestors.has(real)) {
+      return;
+    }
+    fs.mkdirSync(dest, { recursive: true });
+    ancestors.add(real);
+    try {
+      for (const entry of fs.readdirSync(src)) {
+        copyDereferenced(
+          path.join(src, entry),
+          path.join(dest, entry),
+          isWindows,
+          ancestors,
+        );
+      }
+    } finally {
+      ancestors.delete(real);
+    }
+    return;
+  }
+
+  if (stat.isFile()) {
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    fs.copyFileSync(src, dest);
+    if (!isWindows) {
+      fs.chmodSync(dest, stat.mode & 0o777);
+    }
+  }
+}
+
+function assertNoSymlinks(rootDir) {
+  const symlinks = [];
+  const stack = [rootDir];
+  while (stack.length > 0) {
+    const current = stack.pop();
+    const stat = fs.lstatSync(current);
+    if (stat.isSymbolicLink()) {
+      symlinks.push(path.relative(ROOT_DIR, current));
+      continue;
+    }
+    if (stat.isDirectory()) {
+      for (const entry of fs.readdirSync(current)) {
+        stack.push(path.join(current, entry));
+      }
+    }
+  }
+  if (symlinks.length > 0) {
+    throw new Error(
+      `Standalone bundle still contains ${symlinks.length} symlink(s) (Tauri skips symlinks):\n` +
+        symlinks.slice(0, 10).join('\n'),
+    );
+  }
+}
+
+function copyPackageIfMissing(src, dest, isWindows) {
+  if (fs.existsSync(dest)) {
+    return;
+  }
+  copyDereferenced(src, dest, isWindows);
+}
+
+/**
+ * Flattens pnpm's symlinked `.pnpm/<pkg>/node_modules/<pkg>` tree into a flat
+ * `node_modules/` layout so Tauri's resource bundler (which skips symlinks)
+ * produces a self-contained Next.js standalone server with working peer lookup.
+ */
+function stageFlatNodeModules(srcNodeModules, destNodeModules, isWindows) {
+  fs.mkdirSync(destNodeModules, { recursive: true });
+
+  const pnpmDir = path.join(srcNodeModules, '.pnpm');
+  if (fs.existsSync(pnpmDir)) {
+    for (const storeEntry of fs.readdirSync(pnpmDir)) {
+      const storeNm = path.join(pnpmDir, storeEntry, 'node_modules');
+      if (!fs.existsSync(storeNm)) {
+        continue;
+      }
+      for (const item of fs.readdirSync(storeNm)) {
+        const itemPath = path.join(storeNm, item);
+        let lstat;
+        try {
+          lstat = fs.lstatSync(itemPath);
+        } catch {
+          continue;
+        }
+        if (item.startsWith('@') && !lstat.isSymbolicLink() && lstat.isDirectory()) {
+          for (const scopedName of fs.readdirSync(itemPath)) {
+            const scopedPath = path.join(itemPath, scopedName);
+            let scopedStat;
+            try {
+              scopedStat = fs.lstatSync(scopedPath);
+            } catch {
+              continue;
+            }
+            if (!scopedStat.isSymbolicLink()) {
+              copyPackageIfMissing(
+                scopedPath,
+                path.join(destNodeModules, item, scopedName),
+                isWindows,
+              );
+            }
+          }
+        } else if (!lstat.isSymbolicLink()) {
+          copyPackageIfMissing(
+            itemPath,
+            path.join(destNodeModules, item),
+            isWindows,
+          );
+        }
+      }
+    }
+  }
+
+  for (const item of fs.readdirSync(srcNodeModules)) {
+    if (item === '.pnpm' || item === '.bin') {
+      continue;
+    }
+    const itemPath = path.join(srcNodeModules, item);
+    if (item.startsWith('@')) {
+      let stat;
+      try {
+        stat = fs.statSync(itemPath);
+      } catch {
+        continue;
+      }
+      if (stat.isDirectory()) {
+        for (const scopedName of fs.readdirSync(itemPath)) {
+          copyPackageIfMissing(
+            path.join(itemPath, scopedName),
+            path.join(destNodeModules, item, scopedName),
+            isWindows,
+          );
+        }
+      }
+    } else {
+      copyPackageIfMissing(
+        itemPath,
+        path.join(destNodeModules, item),
+        isWindows,
+      );
+    }
+  }
+}
+
 function main() {
   const skipBuild = process.argv.includes('--skip-build');
   const triple = detectTargetTriple();
@@ -54,27 +207,44 @@ function main() {
 
   console.log(`[tauri-sidecar] Staging standalone bundle -> ${STANDALONE_DEST}`);
   fs.rmSync(STANDALONE_DEST, { recursive: true, force: true });
-  fs.mkdirSync(path.dirname(STANDALONE_DEST), { recursive: true });
-  fs.cpSync(STANDALONE_SRC, STANDALONE_DEST, {
-    recursive: true,
-    dereference: true,
-  });
+  fs.mkdirSync(STANDALONE_DEST, { recursive: true });
+
+  for (const entry of fs.readdirSync(STANDALONE_SRC)) {
+    if (entry === 'node_modules') {
+      continue;
+    }
+    copyDereferenced(
+      path.join(STANDALONE_SRC, entry),
+      path.join(STANDALONE_DEST, entry),
+      isWindows,
+    );
+  }
+
+  const srcNm = path.join(STANDALONE_SRC, 'node_modules');
+  const destNm = path.join(STANDALONE_DEST, 'node_modules');
+  if (fs.existsSync(srcNm)) {
+    stageFlatNodeModules(srcNm, destNm, isWindows);
+  }
 
   if (fs.existsSync(STATIC_SRC)) {
     const staticDest = path.join(STANDALONE_DEST, '.next', 'static');
-    fs.mkdirSync(path.dirname(staticDest), { recursive: true });
-    fs.cpSync(STATIC_SRC, staticDest, {
-      recursive: true,
-      dereference: true,
-    });
+    copyDereferenced(STATIC_SRC, staticDest, isWindows);
   }
 
   if (fs.existsSync(PUBLIC_SRC)) {
     const publicDest = path.join(STANDALONE_DEST, 'public');
-    fs.cpSync(PUBLIC_SRC, publicDest, {
-      recursive: true,
-      dereference: true,
-    });
+    copyDereferenced(PUBLIC_SRC, publicDest, isWindows);
+  }
+
+  assertNoSymlinks(STANDALONE_DEST);
+  const requiredPkgs = [
+    path.join(STANDALONE_DEST, 'node_modules', 'next', 'package.json'),
+    path.join(STANDALONE_DEST, 'node_modules', 'styled-jsx', 'package.json'),
+  ];
+  for (const reqPkg of requiredPkgs) {
+    if (!fs.existsSync(reqPkg)) {
+      throw new Error(`Missing required package after staging standalone bundle: ${reqPkg}`);
+    }
   }
 
   const nodeBinSrc = process.env.COLAB_DESKTOP_NODE_BIN?.trim() || process.execPath;
@@ -97,7 +267,7 @@ function main() {
   console.log('[tauri-sidecar] Prepared successfully:');
   console.log(`  - Target triple : ${triple}`);
   console.log(`  - Node sidecar  : ${path.relative(ROOT_DIR, nodeBinDest)} (${nodeVersion})`);
-  console.log(`  - Standalone    : ${path.relative(ROOT_DIR, STANDALONE_DEST)}`);
+  console.log(`  - Standalone    : ${path.relative(ROOT_DIR, STANDALONE_DEST)} (0 symlinks verified)`);
 }
 
 main();

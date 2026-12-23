@@ -30,7 +30,7 @@
 - `src/app/`：Next.js App Router 页面与 Route Handlers（`src/app/api/**`、`/studio` 创作工坊、`/llm` LLM OpenAI API 网关）。
 - `src/components/`：按功能域划分的 React UI 组件（CLI 状态、认证面板、算力卡片、运行实例列表、预设与 MiniMax-H3 / MiniMax-H3-Image / Qwen-Image-Edit-2511 / HF GGUF LLM 部署模板工作台、`studio/` 多模态视频、生图与换人换装一致性工作台、`llm/` OpenAI API 网关控制台）。
 - `src/server/colab/`：Google Colab CLI 二进制探测、子进程执行、输出脱敏与解析适配器（`real` / `mock`）。
-- `src/server/presets/`：本地预配置实例模板的原子化 JSON 持久化存储（含内置 `MiniMax-H3`、`MiniMax-H3-Image`、`Qwen-Image-Edit-2511` 与 `HF GGUF LLM` 部署模板增量播种）。
+- `src/server/presets/`：本地预配置实例模板的原子化 JSON 持久化存储（含内置 `MiniMax-H3`、`MiniMax-H3-Image`、`Qwen-Image-Edit-2511`、`HF GGUF LLM` 与 `Gemma 4 31B Abliterated` 创意写作部署模板增量播种）。
 - `src/server/studio/`：多模态创作工坊服务端底座（`.local-data/studio/` 资产与任务存储、受管 `127.0.0.1` SSH 隧道、交互式 `colab drivemount`、一键部署编排、ComfyUI 客户端、任务调度与 Mock 引擎）。
 - `src/server/llm/`：HF GGUF LLM 服务端托管网关（`llama-server` CUDA 一键部署编排、受管 `127.0.0.1:<port>/v1` SSH 隧道、`/health` 与 `/v1/models` 探测、对话冒烟测试）。
 - `src/server/config/`：服务端环境变量解析、自定义 CLI 路径配置与 Origin 安全校验。

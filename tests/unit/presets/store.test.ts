@@ -27,11 +27,11 @@ afterEach(async () => {
 });
 
 describe('presets store', () => {
-  it('auto-seeds 8 starter presets (including MiniMax-H3, MiniMax-H3-Image, Qwen-Edit-2511, and HF GGUF LLM) with schemaVersion 1 and leaves no temp files', async () => {
+  it('auto-seeds 9 starter presets (including MiniMax-H3, MiniMax-H3-Image, Qwen-Edit-2511, HF GGUF LLM, and Gemma 4 31B writing) with schemaVersion 1 and leaves no temp files', async () => {
     const dir = await makeTempDir();
     const presets = await listPresets(dir);
 
-    expect(presets).toHaveLength(8);
+    expect(presets).toHaveLength(9);
     expect(presets.map((p) => p.id)).toEqual([
       'preset-cpu-standard',
       'preset-t4-standard',
@@ -41,6 +41,7 @@ describe('presets store', () => {
       'preset-minimax-h3-image-deploy',
       'preset-qwen-image-edit-2511-deploy',
       'preset-hf-gguf-llm-deploy',
+      'preset-gemma4-31b-writing-deploy',
     ]);
 
     const minimax = presets.find((p) => p.id === 'preset-minimax-h3-deploy');
@@ -69,6 +70,20 @@ describe('presets store', () => {
       expect(llm.deployment.localPort).toBe(8080);
     }
 
+    const gemma4 = presets.find(
+      (p) => p.id === 'preset-gemma4-31b-writing-deploy',
+    );
+    expect(gemma4?.deployment?.templateId).toBe('hf-gguf-llm');
+    expect(gemma4?.acceleratorModel).toBe('A100');
+    if (gemma4?.deployment?.templateId === 'hf-gguf-llm') {
+      expect(gemma4.deployment.hfRepoId).toBe(
+        'mradermacher/Gemma-4-31B-Abliterated-Uncensored-GGUF',
+      );
+      expect(gemma4.deployment.modelAlias).toBe('gemma-4-31b-abliterated');
+      expect(gemma4.deployment.ctxSize).toBe(32768);
+      expect(gemma4.deployment.moeOffloadMode).toBe('none');
+    }
+
     const files = await fs.readdir(dir);
     expect(files).toEqual(['presets.json']);
 
@@ -76,7 +91,7 @@ describe('presets store', () => {
       await fs.readFile(path.join(dir, 'presets.json'), 'utf8'),
     );
     expect(raw.schemaVersion).toBe(1);
-    expect(raw.presets).toHaveLength(8);
+    expect(raw.presets).toHaveLength(9);
   });
 
   it('migrates legacy 4-preset files to include MiniMax-H3, MiniMax-H3-Image, and HF GGUF LLM and respects dismissedBuiltins after delete', async () => {
@@ -118,6 +133,9 @@ describe('presets store', () => {
     expect(migrated.some((p) => p.id === 'preset-hf-gguf-llm-deploy')).toBe(
       true,
     );
+    expect(
+      migrated.some((p) => p.id === 'preset-gemma4-31b-writing-deploy'),
+    ).toBe(true);
 
     const deleted = await deletePreset('preset-minimax-h3-deploy', dir);
     expect(deleted).toBe(true);
@@ -133,6 +151,11 @@ describe('presets store', () => {
     expect(deletedQwen).toBe(true);
     const deletedLlm = await deletePreset('preset-hf-gguf-llm-deploy', dir);
     expect(deletedLlm).toBe(true);
+    const deletedGemma4 = await deletePreset(
+      'preset-gemma4-31b-writing-deploy',
+      dir,
+    );
+    expect(deletedGemma4).toBe(true);
 
     const afterDelete = await listPresets(dir);
     expect(afterDelete.some((p) => p.id === 'preset-minimax-h3-deploy')).toBe(
@@ -147,6 +170,9 @@ describe('presets store', () => {
     expect(afterDelete.some((p) => p.id === 'preset-hf-gguf-llm-deploy')).toBe(
       false,
     );
+    expect(
+      afterDelete.some((p) => p.id === 'preset-gemma4-31b-writing-deploy'),
+    ).toBe(false);
     expect(afterDelete.some((p) => p.id === 'preset-custom-keep')).toBe(true);
   });
 
