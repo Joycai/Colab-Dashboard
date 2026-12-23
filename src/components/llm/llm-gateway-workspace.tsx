@@ -255,7 +255,7 @@ export function LlmGatewayWorkspace() {
         body: JSON.stringify({
           sessionName: selectedSession,
           action,
-          remotePort: validation.success ? validation.data.remotePort : 8080,
+          remotePort: validation.success ? validation.data.remotePort : 18080,
           localPort: validation.success ? validation.data.localPort : 8080,
         }),
       });
@@ -777,7 +777,7 @@ export function LlmGatewayWorkspace() {
                           onChange={(e) =>
                             setConfig((prev) => ({
                               ...prev,
-                              remotePort: Number(e.target.value) || 8080,
+                              remotePort: Number(e.target.value) || 18080,
                             }))
                           }
                           className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1 font-mono text-[11px]"

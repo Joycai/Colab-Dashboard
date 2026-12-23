@@ -98,19 +98,36 @@ async function readOrSeedPresetsStateUnsafe(
 
     const dismissed = validated.data.dismissedBuiltins ?? [];
     const dismissedSet = new Set(dismissed);
-    const existingIds = new Set(validated.data.presets.map((item) => item.id));
+    let migrated = false;
+    const migratedPresets = validated.data.presets.map((item) => {
+      if (
+        item.deployment?.templateId === 'hf-gguf-llm' &&
+        item.deployment.remotePort === 8080
+      ) {
+        migrated = true;
+        return {
+          ...item,
+          deployment: {
+            ...item.deployment,
+            remotePort: 18080,
+          },
+        };
+      }
+      return item;
+    });
+    const existingIds = new Set(migratedPresets.map((item) => item.id));
     const missingBuiltins = createBuiltinDeploymentPresets().filter(
       (builtin) => !existingIds.has(builtin.id) && !dismissedSet.has(builtin.id),
     );
 
-    if (missingBuiltins.length > 0) {
-      const merged = [...validated.data.presets, ...missingBuiltins];
+    if (migrated || missingBuiltins.length > 0) {
+      const merged = [...migratedPresets, ...missingBuiltins];
       const sorted = await writePresetsFile(merged, dataDir, dismissed);
       return { presets: sorted, dismissedBuiltins: dismissed };
     }
 
     return {
-      presets: sortPresets(validated.data.presets),
+      presets: sortPresets(migratedPresets),
       dismissedBuiltins: dismissed,
     };
   } catch (err) {

@@ -141,7 +141,9 @@ describe('HF GGUF LLM deployment module', () => {
     expect(steps[0].command).toBe(
       'colab new -s llm-a100-01 -t gpu -m A100 --high-mem',
     );
-    expect(steps[3].command).toContain('127.0.0.1:8080:127.0.0.1:8080');
+    expect(steps[3].command).toContain('127.0.0.1:8080:127.0.0.1:18080');
+    expect(DEFAULT_HF_GGUF_LLM_DEPLOYMENT.remotePort).toBe(18080);
+    expect(DEFAULT_GEMMA4_31B_WRITING_DEPLOYMENT.remotePort).toBe(18080);
 
     const nbRaw = generateHfGgufLlmNotebook(
       'L4',
