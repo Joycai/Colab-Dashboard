@@ -67,6 +67,7 @@ describe('presets store', () => {
       expect(llm.deployment.hfRepoId).toBe(
         'AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF',
       );
+      expect(llm.deployment.remotePort).toBe(18080);
       expect(llm.deployment.localPort).toBe(8080);
     }
 
@@ -264,5 +265,66 @@ describe('presets store', () => {
 
     const files = await fs.readdir(dir);
     expect(files).toEqual(['presets.json']);
+  });
+
+  it('migrates legacy hf-gguf-llm presets using remotePort 8080 to 18080 while keeping localPort 8080', async () => {
+    const dir = await makeTempDir();
+    const now = '2026-12-23T00:00:00.000Z';
+    await fs.writeFile(
+      path.join(dir, 'presets.json'),
+      JSON.stringify({
+        schemaVersion: 1,
+        presets: [
+          {
+            id: 'preset-legacy-llm',
+            name: 'Legacy LLM 8080',
+            description: 'legacy remotePort conflict',
+            acceleratorType: 'gpu',
+            acceleratorModel: 'L4',
+            highMem: false,
+            pinned: false,
+            isDefault: false,
+            deployment: {
+              templateId: 'hf-gguf-llm',
+              hfRepoId: 'mradermacher/Gemma-4-31B-Abliterated-Uncensored-GGUF',
+              quantPreference: 'auto',
+              modelAlias: 'gemma-4-31b-abliterated',
+              ctxSize: 32768,
+              kvCacheType: 'q8_0',
+              enableFlashAttention: true,
+              enableJinja: true,
+              moeOffloadMode: 'none',
+              driveModelDir: '/content/drive/MyDrive/colab-models/llm',
+              driveCacheMode: 'nvme-sync',
+              enableHfTransfer: true,
+              remotePort: 8080,
+              localPort: 8080,
+              requireApiKey: false,
+              exposureMode: 'ssh-tunnel',
+            },
+            createdAt: now,
+            updatedAt: now,
+          },
+        ],
+      }),
+      'utf8',
+    );
+
+    const presets = await listPresets(dir);
+    const migrated = presets.find((p) => p.id === 'preset-legacy-llm');
+    expect(migrated?.deployment?.templateId).toBe('hf-gguf-llm');
+    if (migrated?.deployment?.templateId === 'hf-gguf-llm') {
+      expect(migrated.deployment.remotePort).toBe(18080);
+      expect(migrated.deployment.localPort).toBe(8080);
+    }
+
+    const persisted = JSON.parse(
+      await fs.readFile(path.join(dir, 'presets.json'), 'utf8'),
+    ) as { presets: Array<{ id: string; deployment?: { remotePort?: number; localPort?: number } }> };
+    const persistedLegacy = persisted.presets.find(
+      (p) => p.id === 'preset-legacy-llm',
+    );
+    expect(persistedLegacy?.deployment?.remotePort).toBe(18080);
+    expect(persistedLegacy?.deployment?.localPort).toBe(8080);
   });
 });

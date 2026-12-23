@@ -21,7 +21,7 @@ export type LlmRuntimePrepareRequest = z.infer<
 export const llmTunnelRequestSchema = z.object({
   sessionName: sessionNameSchema,
   action: z.enum(['connect', 'disconnect']),
-  remotePort: z.number().int().min(1024).max(65535).default(8080),
+  remotePort: z.number().int().min(1024).max(65535).default(18080),
   localPort: z.number().int().min(1024).max(65535).default(8080),
 });
 
