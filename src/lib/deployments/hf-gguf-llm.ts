@@ -466,16 +466,39 @@ def check_storage():
         print(f"[OK] 使用临时 NVMe 目录: {ACTIVE_DIR}", flush=True)
 
 
-def verify_llama_server(server_bin: Path) -> bool:
+def flatten_llama_bin_dir(bin_dir: Path) -> bool:
+    moved = False
+    for sub in [p for p in list(bin_dir.iterdir()) if p.is_dir()]:
+        for item in list(sub.rglob("*")):
+            if item.is_file() or item.is_symlink():
+                target = bin_dir / item.name
+                if not target.exists() and not target.is_symlink():
+                    if item.is_symlink():
+                        target.symlink_to(os.readlink(item))
+                    else:
+                        shutil.move(str(item), str(target))
+                    moved = True
+        shutil.rmtree(sub, ignore_errors=True)
+    return moved
+
+
+def verify_llama_server(server_bin: Path, require_cuda: bool = True) -> bool:
     if not server_bin.exists():
         return False
     env = os.environ.copy()
     env["LD_LIBRARY_PATH"] = f"{LLAMA_BIN_DIR}:{env.get('LD_LIBRARY_PATH', '')}"
     res = subprocess.run([str(server_bin), "--version"], env=env, capture_output=True, text=True)
-    if res.returncode == 0:
-        print(f"[OK] llama-server 可用: {(res.stdout or res.stderr).strip().splitlines()[-1] if (res.stdout or res.stderr).strip() else 'ready'}", flush=True)
-        return True
-    return False
+    if res.returncode != 0:
+        return False
+    if require_cuda:
+        dev_res = subprocess.run([str(server_bin), "--list-devices"], env=env, capture_output=True, text=True)
+        dev_out = (dev_res.stdout or "") + "\\n" + (dev_res.stderr or "")
+        if dev_res.returncode != 0 or "CUDA" not in dev_out.upper():
+            print(f"[WARN] llama-server 未检测到 CUDA 设备（可能缺少 cudart 动态库）: {dev_out.strip()[:300]}", flush=True)
+            return False
+    summary = (res.stdout or res.stderr).strip().splitlines()[-1] if (res.stdout or res.stderr).strip() else "ready"
+    print(f"[OK] llama-server CUDA 可用: {summary}", flush=True)
+    return True
 
 
 def get_drive_llama_cache_archive(driver_cuda):
@@ -493,11 +516,14 @@ def restore_llama_bin_cache(archive_path: Path, server_bin: Path) -> bool:
     try:
         print(f"[CACHE] 检测到 Google Drive llama-server 缓存，正在解压: {archive_path}", flush=True)
         run(["tar", "-xzf", str(archive_path), "-C", LLAMA_BIN_DIR])
+        flattened = flatten_llama_bin_dir(Path(LLAMA_BIN_DIR))
         for exe in Path(LLAMA_BIN_DIR).glob("llama-*"):
             if exe.is_file():
                 exe.chmod(0o755)
         if verify_llama_server(server_bin):
             print(f"[CACHE_HIT] 复用 Google Drive 缓存的 llama-server: {archive_path}", flush=True)
+            if flattened:
+                save_llama_bin_cache(archive_path)
             return True
     except Exception as exc:
         print(f"[WARN] 解压 Google Drive llama-server 缓存失败，将重新获取: {exc}", flush=True)
@@ -585,15 +611,8 @@ def install_llama_cpp():
                 urllib.request.urlretrieve(asset["browser_download_url"], archive)
                 run(["tar", "-xzf", str(archive), "-C", LLAMA_BIN_DIR])
 
-            # 兼容部分 tar 包多包一层子目录的情况
-            if not server_bin.exists():
-                for found in bin_dir.rglob("llama-server"):
-                    if found.is_file():
-                        for item in found.parent.iterdir():
-                            target = bin_dir / item.name
-                            if not target.exists():
-                                shutil.move(str(item), str(target))
-                        break
+            # 展平主包与 cudart 子目录中的所有 .so 和可执行文件（防止 libcudart.so.12 等找不到导致静默退化到 CPU）
+            flatten_llama_bin_dir(bin_dir)
 
             for exe in bin_dir.glob("llama-*"):
                 if exe.is_file():
@@ -753,6 +772,7 @@ def launch_and_wait_llama_server(server_bin: Path, model_path: Path, mmproj_path
         "-m", str(model_path),
         "--alias", MODEL_ALIAS,
         "-ngl", str(GPU_LAYERS),
+        "-np", "1",
         "-c", str(CTX_SIZE),
         "-ctk", KV_CACHE_TYPE,
         "-ctv", KV_CACHE_TYPE,
