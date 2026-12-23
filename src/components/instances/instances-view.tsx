@@ -6,8 +6,10 @@ import {
   AlertTriangle,
   Check,
   Copy,
+  ExternalLink,
   Eye,
   Layers,
+  Link2,
   LogIn,
   Plus,
   RefreshCw,
@@ -15,9 +17,11 @@ import {
   ShieldCheck,
   Terminal,
   Trash2,
+  Wrench,
   XCircle,
 } from 'lucide-react';
 import { useConsole } from '@/components/console-provider';
+import { AdoptInstanceModal } from '@/components/instances/adopt-instance-modal';
 import { InstanceDetailModal } from '@/components/instances/instance-detail-modal';
 import { formatHardwareLabel } from '@/components/instances/launch-instance-modal';
 import { ApiClientError, apiRequest } from '@/lib/api-client';
@@ -52,6 +56,9 @@ export function InstancesView() {
 
   const [filter, setFilter] = useState<FilterType>('all');
   const [detailInstance, setDetailInstance] = useState<ColabInstance | null>(
+    null,
+  );
+  const [adoptInstance, setAdoptInstance] = useState<ColabInstance | null>(
     null,
   );
   const [cancellingNames, setCancellingNames] = useState<Set<string>>(
@@ -192,7 +199,17 @@ export function InstancesView() {
           ))}
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <a
+            href="https://colab.research.google.com/"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="btn-press inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+          >
+            <ExternalLink className="h-3.5 w-3.5" />
+            <span>打开 Colab 网页端</span>
+          </a>
+
           <button
             type="button"
             onClick={() => void handleRefresh()}
@@ -272,10 +289,19 @@ export function InstancesView() {
                       </p>
                       <p className="text-xs text-slate-500">
                         {instances.length === 0
-                          ? '点击上方「新建实例」或从配置模板快速启动一个运行时。'
+                          ? '可点击「新建实例」直接创建；若遇到 CLI 503，可点击「打开 Colab 网页端」手动连接 GPU，再点「刷新实例」并「接管实例」。'
                           : '请切换硬件筛选条件或点击「全部」查看。'}
                       </p>
-                      <div className="flex justify-center gap-2 pt-1">
+                      <div className="flex flex-wrap justify-center gap-2 pt-1">
+                        <a
+                          href="https://colab.research.google.com/"
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="btn-press inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                        >
+                          <ExternalLink className="h-3.5 w-3.5" />
+                          <span>打开 Colab 网页端</span>
+                        </a>
                         <button
                           type="button"
                           onClick={() => openLaunchModal(null)}
@@ -324,10 +350,19 @@ export function InstancesView() {
                       }
                     >
                       <td className="px-5 py-3.5">
-                        <div className="font-mono font-semibold text-slate-900">
-                          {inst.sessionName === '?'
-                            ? '未命名会话（服务端）'
-                            : inst.sessionName}
+                        <div className="flex flex-wrap items-center gap-1.5 font-mono font-semibold text-slate-900">
+                          <span>
+                            {inst.sessionName === '?'
+                              ? '未命名会话（服务端）'
+                              : inst.sessionName}
+                          </span>
+                          {inst.sessionName === '?' &&
+                            !isProvisioning &&
+                            !isFailed && (
+                              <span className="rounded-full border border-indigo-200 bg-indigo-50 px-2 py-0.5 font-sans text-[10px] font-medium text-indigo-700">
+                                网页端 / 未接管
+                              </span>
+                            )}
                         </div>
                         {isProvisioning ? (
                           <div className="mt-0.5 text-[11px] text-sky-700">
@@ -465,6 +500,25 @@ export function InstancesView() {
                             </>
                           ) : (
                             <>
+                              {inst.sessionName === '?' ? (
+                                <button
+                                  type="button"
+                                  onClick={() => setAdoptInstance(inst)}
+                                  className="btn-press inline-flex items-center gap-1 whitespace-nowrap rounded-lg bg-slate-900 px-2.5 py-1 text-xs font-medium text-white hover:bg-slate-800"
+                                >
+                                  <Link2 className="h-3.5 w-3.5" />
+                                  <span>接管实例</span>
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => setAdoptInstance(inst)}
+                                  className="btn-press inline-flex items-center gap-1 whitespace-nowrap rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-xs font-medium text-indigo-700 hover:bg-indigo-100"
+                                >
+                                  <Wrench className="h-3.5 w-3.5" />
+                                  <span>配置环境</span>
+                                </button>
+                              )}
                               <button
                                 type="button"
                                 onClick={() => setDetailInstance(inst)}
@@ -574,6 +628,11 @@ export function InstancesView() {
           </div>
         )}
       </section>
+
+      <AdoptInstanceModal
+        instance={adoptInstance}
+        onClose={() => setAdoptInstance(null)}
+      />
 
       <InstanceDetailModal
         instance={detailInstance}

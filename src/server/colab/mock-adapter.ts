@@ -6,7 +6,11 @@ import type {
   AuthStatusResult,
 } from '@/lib/schemas/auth';
 import type { CliStatusResult } from '@/lib/schemas/cli';
-import type { ColabInstance, CreateInstanceInput } from '@/lib/schemas/instance';
+import type {
+  AdoptInstanceInput,
+  ColabInstance,
+  CreateInstanceInput,
+} from '@/lib/schemas/instance';
 import type { BillingResponse, ComputeUsageResult } from '@/lib/schemas/usage';
 import { readSettings } from '@/server/config/settings-store';
 import { resetCreationManagerState } from './creation-manager';
@@ -322,6 +326,41 @@ export class MockColabCliAdapter implements ColabCliAdapter {
 
     state.instances.push(instance);
     return instance;
+  }
+
+  async adoptInstance(input: AdoptInstanceInput): Promise<ColabInstance> {
+    const state = getMockState();
+    if (state.authStatus !== 'authenticated') {
+      throw new ColabAdapterError('UNAUTHENTICATED', 'Mock 模式当前未登录。');
+    }
+
+    const target = state.instances.find((i) => i.endpoint === input.endpoint);
+    if (!target) {
+      throw new ColabAdapterError(
+        'SESSION_NOT_FOUND',
+        `未在 Colab 服务端找到端点 '${input.endpoint}'，请先在 Colab 网页端连接运行时后刷新列表。`,
+      );
+    }
+
+    const nameConflict = state.instances.some(
+      (i) =>
+        i.sessionName === input.sessionName && i.endpoint !== input.endpoint,
+    );
+    if (nameConflict) {
+      throw new ColabAdapterError(
+        'INVALID_INPUT',
+        `会话名称 '${input.sessionName}' 已被其他运行中实例占用，请更换名称。`,
+      );
+    }
+
+    target.sessionName = input.sessionName;
+    if (target.rawDetails) {
+      target.rawDetails = target.rawDetails.replace(
+        /^\[[^\]]+\]/,
+        `[${input.sessionName}]`,
+      );
+    }
+    return { ...target };
   }
 
   async stopInstance(sessionName?: string): Promise<void> {
