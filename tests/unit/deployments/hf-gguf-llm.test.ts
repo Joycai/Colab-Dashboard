@@ -110,6 +110,16 @@ describe('HF GGUF LLM deployment module', () => {
     expect(script).toContain('[DRIVE_MOUNTED_OK]');
     expect(script).toContain('[LLAMA_SERVER_READY]');
     expect(script).toContain('sk-colab-test123456');
+    expect(script).toContain(
+      'https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=10',
+    );
+    expect(script).not.toContain('/releases/latest');
+    expect(script).toContain('subprocess.Popen(');
+    expect(script).toContain('llama-bin-cuda-');
+    expect(script).toContain('[CACHE_HIT]');
+    expect(script).toContain('"-DCMAKE_CUDA_ARCHITECTURES=native"');
+    expect(script).toContain('build_jobs = str(max(2, min(os.cpu_count() or 4, 8)))');
+    expect(script).toContain('"-j", build_jobs');
 
     const advice = getHfGgufLlmOptimizationAdvice(
       'T4',

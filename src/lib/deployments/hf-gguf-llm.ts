@@ -413,7 +413,21 @@ QUANT_PRIORITY = [
 
 def run(cmd, check=True, env=None):
     print(f"[RUN] {' '.join(cmd)}", flush=True)
-    return subprocess.run(cmd, check=check, env=env)
+    proc = subprocess.Popen(
+        cmd,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        bufsize=1,
+        env=env,
+    )
+    if proc.stdout is not None:
+        for line in proc.stdout:
+            print(line, end="", flush=True)
+    returncode = proc.wait()
+    if check and returncode != 0:
+        raise subprocess.CalledProcessError(returncode, cmd)
+    return returncode
 
 
 def get_driver_cuda_version():
@@ -464,6 +478,45 @@ def verify_llama_server(server_bin: Path) -> bool:
     return False
 
 
+def get_drive_llama_cache_archive(driver_cuda):
+    if not USE_DRIVE_CACHE:
+        return None
+    mydrive = Path("/content/drive/MyDrive")
+    if not mydrive.exists():
+        return None
+    return Path(DRIVE_MODEL_ROOT) / "_bin" / f"llama-bin-cuda-{driver_cuda[0]}.{driver_cuda[1]}.tar.gz"
+
+
+def restore_llama_bin_cache(archive_path: Path, server_bin: Path) -> bool:
+    if not archive_path.exists() or archive_path.stat().st_size <= 1_048_576:
+        return False
+    try:
+        print(f"[CACHE] 检测到 Google Drive llama-server 缓存，正在解压: {archive_path}", flush=True)
+        run(["tar", "-xzf", str(archive_path), "-C", LLAMA_BIN_DIR])
+        for exe in Path(LLAMA_BIN_DIR).glob("llama-*"):
+            if exe.is_file():
+                exe.chmod(0o755)
+        if verify_llama_server(server_bin):
+            print(f"[CACHE_HIT] 复用 Google Drive 缓存的 llama-server: {archive_path}", flush=True)
+            return True
+    except Exception as exc:
+        print(f"[WARN] 解压 Google Drive llama-server 缓存失败，将重新获取: {exc}", flush=True)
+    return False
+
+
+def save_llama_bin_cache(archive_path: Path):
+    tmp_archive = Path("/tmp/llama-bin-cache.tar.gz")
+    try:
+        archive_path.parent.mkdir(parents=True, exist_ok=True)
+        run(["tar", "-czf", str(tmp_archive), "-C", LLAMA_BIN_DIR, "."])
+        shutil.copy2(tmp_archive, archive_path)
+        print(f"[CACHE_SAVED] 已缓存 llama-server 至 Google Drive: {archive_path}", flush=True)
+    except Exception as exc:
+        print(f"[WARN] 写入 Google Drive llama-server 缓存失败（不影响本次运行）: {exc}", flush=True)
+    finally:
+        tmp_archive.unlink(missing_ok=True)
+
+
 def install_llama_cpp():
     print("==> 3/5 安装或校验最新 llama.cpp CUDA 引擎", flush=True)
     bin_dir = Path(LLAMA_BIN_DIR)
@@ -475,30 +528,48 @@ def install_llama_cpp():
     driver_cuda = get_driver_cuda_version()
     print(f"[INFO] 检测到宿主机 CUDA 驱动上限: {driver_cuda[0]}.{driver_cuda[1]}", flush=True)
 
-    # 1) 优先拉取 ggml-org/llama.cpp 官方预编译 Ubuntu CUDA Release
+    # 0) 优先复用 Google Drive 中缓存的 llama-server tarball（保留 .so 符号链接）
+    drive_cache_archive = get_drive_llama_cache_archive(driver_cuda)
+    if drive_cache_archive and restore_llama_bin_cache(drive_cache_archive, server_bin):
+        return server_bin
+
+    # 1) 拉取 ggml-org/llama.cpp 官方预编译 Ubuntu CUDA Release（含 bXXXX pre-release）
     try:
         req = urllib.request.Request(
-            "https://api.github.com/repos/ggml-org/llama.cpp/releases/latest",
+            "https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=10",
             headers={"Accept": "application/vnd.github+json", "User-Agent": "colab-dashboard"},
         )
         with urllib.request.urlopen(req, timeout=20) as resp:
-            release = json.loads(resp.read().decode("utf-8"))
-        assets = release.get("assets", [])
+            releases = json.loads(resp.read().decode("utf-8"))
 
+        matched_release = None
+        assets = []
         candidates = []
-        for asset in assets:
-            name = asset.get("name", "")
-            m = re.match(r"^llama-.+-bin-ubuntu-cuda-(\\d+)\\.(\\d+)-x64\\.tar\\.gz$", name)
-            if not m:
+        for release in releases:
+            if release.get("draft"):
                 continue
-            ver = (int(m.group(1)), int(m.group(2)))
-            if ver <= driver_cuda:
-                candidates.append((ver, asset))
+            rel_assets = release.get("assets", [])
+            rel_candidates = []
+            for asset in rel_assets:
+                name = asset.get("name", "")
+                m = re.match(r"^llama-.+-bin-ubuntu-cuda-(\\d+)\\.(\\d+)-x64\\.tar\\.gz$", name)
+                if not m:
+                    continue
+                ver = (int(m.group(1)), int(m.group(2)))
+                if ver <= driver_cuda:
+                    rel_candidates.append((ver, asset))
+            if rel_candidates:
+                rel_candidates.sort(key=lambda item: item[0], reverse=True)
+                matched_release = release
+                assets = rel_assets
+                candidates = rel_candidates
+                break
 
-        candidates.sort(key=lambda item: item[0], reverse=True)
         if candidates:
             ver, main_asset = candidates[0]
             cuda_str = f"{ver[0]}.{ver[1]}"
+            tag_name = (matched_release or {}).get("tag_name", "unknown")
+            print(f"[INFO] 命中预编译 Release: {tag_name} (CUDA {cuda_str})", flush=True)
             cudart_asset = next(
                 (
                     a for a in assets
@@ -529,28 +600,43 @@ def install_llama_cpp():
                     exe.chmod(0o755)
             shutil.rmtree(dl_dir, ignore_errors=True)
             if verify_llama_server(server_bin):
+                if drive_cache_archive:
+                    save_llama_bin_cache(drive_cache_archive)
                 return server_bin
     except Exception as exc:
         print(f"[WARN] 预编译 llama.cpp Release 获取失败，将回退源码编译: {exc}", flush=True)
 
-    # 2) 回退：源码编译支持当前 GPU CUDA 架构的 llama-server
+    # 2) 回退：仅针对当前 GPU CUDA 架构源码编译 llama-server
     src_dir = Path("/content/llama.cpp")
     if not (src_dir / ".git").exists():
         run(["git", "clone", "--depth", "1", "https://github.com/ggml-org/llama.cpp.git", str(src_dir)])
+    build_jobs = str(max(2, min(os.cpu_count() or 4, 8)))
     run([
         "cmake", "-S", str(src_dir), "-B", str(src_dir / "build"),
-        "-DGGML_CUDA=ON", "-DLLAMA_BUILD_SERVER=ON",
+        "-DGGML_CUDA=ON", "-DCMAKE_CUDA_ARCHITECTURES=native",
+        "-DLLAMA_BUILD_SERVER=ON",
         "-DLLAMA_BUILD_TESTS=OFF", "-DLLAMA_BUILD_EXAMPLES=OFF",
     ])
-    run(["cmake", "--build", str(src_dir / "build"), "--config", "Release", "--target", "llama-server", "-j"])
+    run([
+        "cmake", "--build", str(src_dir / "build"),
+        "--config", "Release", "--target", "llama-server",
+        "-j", build_jobs,
+    ])
     built_bin = src_dir / "build" / "bin" / "llama-server"
     for item in built_bin.parent.glob("*"):
-        if item.is_file():
-            shutil.copy2(item, bin_dir / item.name)
+        target = bin_dir / item.name
+        if item.is_symlink():
+            if target.exists() or target.is_symlink():
+                target.unlink()
+            target.symlink_to(os.readlink(item))
+        elif item.is_file():
+            shutil.copy2(item, target)
     server_bin.chmod(0o755)
     if not verify_llama_server(server_bin):
         print("[ERROR] llama-server 安装或编译验证失败", file=sys.stderr, flush=True)
         sys.exit(1)
+    if drive_cache_archive:
+        save_llama_bin_cache(drive_cache_archive)
     return server_bin
 
 
