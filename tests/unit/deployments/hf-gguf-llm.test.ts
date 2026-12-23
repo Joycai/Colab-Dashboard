@@ -11,6 +11,8 @@ import {
   resolveEffectiveQuant,
 } from '@/lib/deployments/hf-gguf-llm';
 import {
+  DEFAULT_GEMMA4_26B_A4B_HERETIC_DEPLOYMENT,
+  DEFAULT_GEMMA4_26B_A4B_MOE_DEPLOYMENT,
   DEFAULT_GEMMA4_31B_WRITING_DEPLOYMENT,
   DEFAULT_HF_GGUF_LLM_DEPLOYMENT,
   hfGgufLlmDeploymentConfigSchema,
@@ -124,6 +126,7 @@ describe('HF GGUF LLM deployment module', () => {
     expect(script).toContain('"--list-devices"');
     expect(script).toContain('"CUDA" not in dev_out.upper()');
     expect(script).toContain('"-np", "1"');
+    expect(script).toContain('def stop_existing_process(');
 
     const advice = getHfGgufLlmOptimizationAdvice(
       'T4',
@@ -190,5 +193,51 @@ describe('HF GGUF LLM deployment module', () => {
     );
     expect(script).toContain('"gemma-4-31b-abliterated"');
     expect(script).toContain('MOE_OFFLOAD = "none"');
+  });
+
+  it('validates DEFAULT_GEMMA4_26B_A4B_MOE_DEPLOYMENT and enables auto MoE CPU offload on T4', () => {
+    const parsed = hfGgufLlmDeploymentConfigSchema.safeParse(
+      DEFAULT_GEMMA4_26B_A4B_MOE_DEPLOYMENT,
+    );
+    expect(parsed.success).toBe(true);
+    expect(DEFAULT_GEMMA4_26B_A4B_MOE_DEPLOYMENT.remotePort).toBe(18080);
+    expect(
+      resolveEffectiveMoeOffload('L4', DEFAULT_GEMMA4_26B_A4B_MOE_DEPLOYMENT),
+    ).toBe('none');
+    expect(
+      resolveEffectiveMoeOffload('T4', DEFAULT_GEMMA4_26B_A4B_MOE_DEPLOYMENT),
+    ).toBe('cpu-experts');
+
+    const script = generateHfGgufLlmPythonScript(
+      'L4',
+      DEFAULT_GEMMA4_26B_A4B_MOE_DEPLOYMENT,
+    );
+    expect(script).toContain(
+      '"mradermacher/gemma-4-26B-A4B-it-abliterated-GGUF"',
+    );
+    expect(script).toContain('"gemma-4-26b-a4b-abliterated"');
+  });
+
+  it('validates DEFAULT_GEMMA4_26B_A4B_HERETIC_DEPLOYMENT and enables auto MoE CPU offload on T4', () => {
+    const parsed = hfGgufLlmDeploymentConfigSchema.safeParse(
+      DEFAULT_GEMMA4_26B_A4B_HERETIC_DEPLOYMENT,
+    );
+    expect(parsed.success).toBe(true);
+    expect(DEFAULT_GEMMA4_26B_A4B_HERETIC_DEPLOYMENT.remotePort).toBe(18080);
+    expect(
+      resolveEffectiveMoeOffload('L4', DEFAULT_GEMMA4_26B_A4B_HERETIC_DEPLOYMENT),
+    ).toBe('none');
+    expect(
+      resolveEffectiveMoeOffload('T4', DEFAULT_GEMMA4_26B_A4B_HERETIC_DEPLOYMENT),
+    ).toBe('cpu-experts');
+
+    const script = generateHfGgufLlmPythonScript(
+      'L4',
+      DEFAULT_GEMMA4_26B_A4B_HERETIC_DEPLOYMENT,
+    );
+    expect(script).toContain(
+      '"mradermacher/gemma-4-26B-A4B-it-ultra-uncensored-heretic-GGUF"',
+    );
+    expect(script).toContain('"gemma-4-26b-a4b-heretic"');
   });
 });

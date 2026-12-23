@@ -24,6 +24,16 @@ export const HF_GGUF_LLM_COMMUNITY_REFS: readonly HfGgufLlmCommunityRef[] = [
     role: '创意写作内置模板：Gemma 4 31B 无审查版 GGUF 量化合集（Dense 31B，适合长文与小说创作）',
   },
   {
+    name: 'mradermacher/gemma-4-26B-A4B-it-abliterated-GGUF',
+    url: 'https://huggingface.co/mradermacher/gemma-4-26B-A4B-it-abliterated-GGUF',
+    role: '极速写作内置模板：Gemma 4 26B-A4B MoE 无审查版 GGUF（每 token 仅激活 ~4B 参数，L4 24GB 即可高速运行）',
+  },
+  {
+    name: 'mradermacher/gemma-4-26B-A4B-it-ultra-uncensored-heretic-GGUF',
+    url: 'https://huggingface.co/mradermacher/gemma-4-26B-A4B-it-ultra-uncensored-heretic-GGUF',
+    role: '极速写作内置模板：Gemma 4 26B-A4B MoE Heretic 深度无审查版 GGUF（ARA 消融，每 token 仅激活 ~4B 参数，L4 24GB 即可高速运行）',
+  },
+  {
     name: 'ggml-org/llama.cpp',
     url: 'https://github.com/ggml-org/llama.cpp',
     role: '官方 llama-server OpenAI API 推理引擎（支持 CUDA、FlashAttention 与 MoE 专家分层卸载）',
@@ -760,10 +770,21 @@ def sync_weights():
     return model_path, mmproj_path
 
 
+def stop_existing_process(pgrep_args, label):
+    run(["pkill"] + pgrep_args, check=False)
+    for _ in range(20):
+        res = subprocess.run(["pgrep"] + pgrep_args, capture_output=True)
+        if res.returncode != 0:
+            return
+        time.sleep(0.5)
+    print(f"[WARN] 旧 {label} 进程未在 10s 内退出，发送 SIGKILL", flush=True)
+    run(["pkill", "-9"] + pgrep_args, check=False)
+    time.sleep(1)
+
+
 def launch_and_wait_llama_server(server_bin: Path, model_path: Path, mmproj_path):
     print(f"==> 5/5 启动 llama-server (127.0.0.1:{REMOTE_PORT}) 并等待 /health 就绪", flush=True)
-    run(["pkill", "-x", "llama-server"], check=False)
-    time.sleep(1)
+    stop_existing_process(["-x", "llama-server"], "llama-server")
 
     cmd = [
         str(server_bin),

@@ -295,12 +295,54 @@ WEIGHT_MANIFEST = json.loads(${JSON.stringify(filesJson)})
 
 def run(cmd, check=True, env=None):
     print(f"[RUN] {' '.join(cmd)}", flush=True)
-    return subprocess.run(cmd, check=check, env=env)
+    proc = subprocess.Popen(
+        cmd,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        bufsize=1,
+        env=env,
+    )
+    if proc.stdout is not None:
+        for line in proc.stdout:
+            print(line, end="", flush=True)
+    returncode = proc.wait()
+    if check and returncode != 0:
+        raise subprocess.CalledProcessError(returncode, cmd)
+    return returncode
+
+
+def stop_existing_process(pgrep_args, label):
+    run(["pkill"] + pgrep_args, check=False)
+    for _ in range(20):
+        res = subprocess.run(["pgrep"] + pgrep_args, capture_output=True)
+        if res.returncode != 0:
+            return
+        time.sleep(0.5)
+    print(f"[WARN] 旧 {label} 进程未在 10s 内退出，发送 SIGKILL", flush=True)
+    run(["pkill", "-9"] + pgrep_args, check=False)
+    time.sleep(1)
 
 
 def check_gpu():
     print("==> 1/5 检查 GPU 与磁盘状态", flush=True)
     run(["nvidia-smi", "--query-gpu=name,memory.total", "--format=csv,noheader"], check=False)
+    try:
+        import torch  # type: ignore
+
+        if not torch.cuda.is_available():
+            print(
+                "[ERROR] 未检测到可用的 CUDA GPU（torch.cuda.is_available() == False），请确认当前实例为 GPU 运行时且安装了 CUDA 版 PyTorch。",
+                file=sys.stderr,
+                flush=True,
+            )
+            sys.exit(1)
+        print(
+            f"[OK] PyTorch CUDA 可用: {torch.cuda.get_device_name(0)} (torch {torch.__version__}, CUDA {torch.version.cuda})",
+            flush=True,
+        )
+    except ImportError:
+        print("[WARN] 尚未安装 PyTorch，将在 ComfyUI 依赖安装阶段补齐。", flush=True)
     total, used, free = shutil.disk_usage("/content")
     print(f"[DISK] /content total={total // (1024**3)}GB free={free // (1024**3)}GB", flush=True)
 
@@ -485,8 +527,7 @@ def sync_weights():
 
 def launch_and_wait_comfy():
     print("==> 5/5 启动 ComfyUI 服务并等待 HTTP API 就绪", flush=True)
-    run(["pkill", "-f", "ComfyUI/main.py"], check=False)
-    time.sleep(1)
+    stop_existing_process(["-f", "ComfyUI/main.py"], "ComfyUI")
 
     log_f = open("/content/comfyui.log", "w", encoding="utf-8")
     proc = subprocess.Popen(

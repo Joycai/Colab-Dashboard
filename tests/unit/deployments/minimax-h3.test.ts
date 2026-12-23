@@ -113,6 +113,9 @@ describe('MiniMax-H3 deployment module', () => {
     expect(nvmeScript).toContain('HF_HUB_ENABLE_HF_TRANSFER');
     expect(nvmeScript).toContain('rsync');
     expect(nvmeScript).toContain('/content/cache/minimax-h3');
+    expect(nvmeScript).toContain('def stop_existing_process(');
+    expect(nvmeScript).toContain('subprocess.Popen(');
+    expect(nvmeScript).toContain('torch.cuda.is_available()');
 
     const symlinkScript = generateMiniMaxH3PythonScript('G4', {
       ...DEFAULT_MINIMAX_H3_DEPLOYMENT,
