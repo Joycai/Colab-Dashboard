@@ -120,6 +120,10 @@ describe('HF GGUF LLM deployment module', () => {
     expect(script).toContain('"-DCMAKE_CUDA_ARCHITECTURES=native"');
     expect(script).toContain('build_jobs = str(max(2, min(os.cpu_count() or 4, 8)))');
     expect(script).toContain('"-j", build_jobs');
+    expect(script).toContain('def flatten_llama_bin_dir(');
+    expect(script).toContain('"--list-devices"');
+    expect(script).toContain('"CUDA" not in dev_out.upper()');
+    expect(script).toContain('"-np", "1"');
 
     const advice = getHfGgufLlmOptimizationAdvice(
       'T4',
