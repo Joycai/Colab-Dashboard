@@ -325,3 +325,25 @@ export const DEFAULT_HF_GGUF_LLM_DEPLOYMENT: HfGgufLlmDeploymentConfig = {
   requireApiKey: false,
   exposureMode: 'ssh-tunnel',
 };
+
+export const DEFAULT_GEMMA4_31B_WRITING_DEPLOYMENT: HfGgufLlmDeploymentConfig =
+  {
+    templateId: 'hf-gguf-llm',
+    hfRepoId: 'mradermacher/Gemma-4-31B-Abliterated-Uncensored-GGUF',
+    quantPreference: 'auto',
+    customGgufFile: undefined,
+    mmprojFile: undefined,
+    modelAlias: 'gemma-4-31b-abliterated',
+    ctxSize: 32768,
+    kvCacheType: 'q8_0',
+    enableFlashAttention: true,
+    enableJinja: true,
+    moeOffloadMode: 'none',
+    driveModelDir: DEFAULT_LLM_DRIVE_MODEL_DIR,
+    driveCacheMode: 'nvme-sync',
+    enableHfTransfer: true,
+    remotePort: 8080,
+    localPort: 8080,
+    requireApiKey: false,
+    exposureMode: 'ssh-tunnel',
+  };

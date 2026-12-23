@@ -19,6 +19,11 @@ export const HF_GGUF_LLM_COMMUNITY_REFS: readonly HfGgufLlmCommunityRef[] = [
     role: '默认示例模型：Qwen4-35B-A3B MoE 无审查版 GGUF 量化合集',
   },
   {
+    name: 'mradermacher/Gemma-4-31B-Abliterated-Uncensored-GGUF',
+    url: 'https://huggingface.co/mradermacher/Gemma-4-31B-Abliterated-Uncensored-GGUF',
+    role: '创意写作内置模板：Gemma 4 31B 无审查版 GGUF 量化合集（Dense 31B，适合长文与小说创作）',
+  },
+  {
     name: 'ggml-org/llama.cpp',
     url: 'https://github.com/ggml-org/llama.cpp',
     role: '官方 llama-server OpenAI API 推理引擎（支持 CUDA、FlashAttention 与 MoE 专家分层卸载）',

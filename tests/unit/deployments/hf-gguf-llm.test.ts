@@ -11,6 +11,7 @@ import {
   resolveEffectiveQuant,
 } from '@/lib/deployments/hf-gguf-llm';
 import {
+  DEFAULT_GEMMA4_31B_WRITING_DEPLOYMENT,
   DEFAULT_HF_GGUF_LLM_DEPLOYMENT,
   hfGgufLlmDeploymentConfigSchema,
 } from '@/lib/schemas/deployment';
@@ -153,5 +154,25 @@ describe('HF GGUF LLM deployment module', () => {
     expect(snippets.pythonSdk).toContain('http://127.0.0.1:8080/v1');
     expect(snippets.curl).toContain('http://127.0.0.1:8080/v1/chat/completions');
     expect(snippets.apiKeyDisplay).toBe('sk-colab-local');
+  });
+
+  it('validates DEFAULT_GEMMA4_31B_WRITING_DEPLOYMENT and keeps dense model moeOffloadMode as none', () => {
+    const parsed = hfGgufLlmDeploymentConfigSchema.safeParse(
+      DEFAULT_GEMMA4_31B_WRITING_DEPLOYMENT,
+    );
+    expect(parsed.success).toBe(true);
+    expect(
+      resolveEffectiveMoeOffload('T4', DEFAULT_GEMMA4_31B_WRITING_DEPLOYMENT),
+    ).toBe('none');
+
+    const script = generateHfGgufLlmPythonScript(
+      'A100',
+      DEFAULT_GEMMA4_31B_WRITING_DEPLOYMENT,
+    );
+    expect(script).toContain(
+      '"mradermacher/Gemma-4-31B-Abliterated-Uncensored-GGUF"',
+    );
+    expect(script).toContain('"gemma-4-31b-abliterated"');
+    expect(script).toContain('MOE_OFFLOAD = "none"');
   });
 });
