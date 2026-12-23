@@ -5,7 +5,11 @@ import type {
   AuthStatusResult,
 } from '@/lib/schemas/auth';
 import type { CliStatusResult } from '@/lib/schemas/cli';
-import type { ColabInstance, CreateInstanceInput } from '@/lib/schemas/instance';
+import type {
+  AdoptInstanceInput,
+  ColabInstance,
+  CreateInstanceInput,
+} from '@/lib/schemas/instance';
 import type { BillingResponse, ComputeUsageResult } from '@/lib/schemas/usage';
 import { getServerEnv } from '@/server/config/env';
 import { readSettings } from '@/server/config/settings-store';
@@ -28,6 +32,10 @@ import {
   parseWhoamiOutput,
 } from './parsers';
 import { redactSensitiveText } from './redactor';
+import {
+  registerAdoptedSessionEntry,
+  removeSessionEntry,
+} from './session-store';
 
 export interface ColabCliAdapter {
   getCliStatus(): Promise<CliStatusResult>;
@@ -43,6 +51,7 @@ export interface ColabCliAdapter {
   getInstanceStatus(sessionName?: string): Promise<ColabInstance | null>;
   getInstanceUrl(sessionName: string): Promise<string | null>;
   createInstance(input: CreateInstanceInput): Promise<ColabInstance>;
+  adoptInstance(input: AdoptInstanceInput): Promise<ColabInstance>;
   stopInstance(sessionName?: string): Promise<void>;
 }
 
@@ -494,6 +503,51 @@ export class RealColabCliAdapter implements ColabCliAdapter {
       machineShape: input.highMem ? 'High-RAM' : 'Standard',
       variant: input.acceleratorType === 'cpu' ? 'DEFAULT' : input.acceleratorType.toUpperCase(),
     };
+  }
+
+  async adoptInstance(input: AdoptInstanceInput): Promise<ColabInstance> {
+    await this.resolveReadyBinary();
+    const live = await this.listInstances();
+    const target = live.find((item) => item.endpoint === input.endpoint);
+
+    if (!target) {
+      throw new ColabAdapterError(
+        'SESSION_NOT_FOUND',
+        `未在 Colab 服务端找到端点 '${input.endpoint}'，请先在 Colab 网页端连接运行时后刷新列表。`,
+      );
+    }
+
+    const nameConflict = live.some(
+      (item) =>
+        item.sessionName === input.sessionName &&
+        item.endpoint !== input.endpoint,
+    );
+    if (nameConflict) {
+      throw new ColabAdapterError(
+        'INVALID_INPUT',
+        `会话名称 '${input.sessionName}' 已被其他运行中实例占用，请更换名称。`,
+      );
+    }
+
+    if (target.sessionName === input.sessionName) {
+      return target;
+    }
+
+    await registerAdoptedSessionEntry({
+      sessionName: input.sessionName,
+      instance: target,
+    });
+
+    const synced = await this.getInstanceStatus(input.sessionName);
+    if (synced) {
+      return synced;
+    }
+
+    await removeSessionEntry(input.sessionName).catch(() => undefined);
+    throw new ColabAdapterError(
+      'SESSION_NOT_FOUND',
+      '接管实例后未能同步到运行时状态，请确认该实例仍在 Colab 中运行。',
+    );
   }
 
   async stopInstance(sessionName?: string): Promise<void> {

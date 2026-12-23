@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Clapperboard, ImageIcon, Layers, Shirt } from 'lucide-react';
 import { apiRequest } from '@/lib/api-client';
 import type {
@@ -55,23 +55,43 @@ export function StudioWorkspace() {
       createDefaultCharacterStudioDraft(),
     );
 
+  const appliedSessionParamRef = useRef<string | null>(null);
+  const [requestedSession, setRequestedSession] = useState<string | null>(null);
+
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    const mod = new URLSearchParams(window.location.search).get('modality');
+    const params = new URLSearchParams(window.location.search);
+    const mod = params.get('modality');
     if (mod === 'image' || mod === 'video' || mod === 'character') {
       setActiveModality(mod);
+    }
+    const sess = params.get('session');
+    if (sess) {
+      setRequestedSession(sess);
     }
   }, []);
 
   const readyInstances = useMemo(
     () =>
       instances.filter(
-        (item) => item.status !== 'provisioning' && item.status !== 'failed',
+        (item) =>
+          item.sessionName !== '?' &&
+          item.status !== 'provisioning' &&
+          item.status !== 'failed',
       ),
     [instances],
   );
 
-  // Pick first GPU instance (or first active instance) automatically.
+  // Pick URL ?session= once when available, otherwise first GPU instance.
+  useEffect(() => {
+    if (!requestedSession) return;
+    if (appliedSessionParamRef.current === requestedSession) return;
+    if (readyInstances.some((item) => item.sessionName === requestedSession)) {
+      appliedSessionParamRef.current = requestedSession;
+      setSelectedSession(requestedSession);
+    }
+  }, [readyInstances, requestedSession]);
+
   const preferredSession = useMemo(() => {
     if (readyInstances.length === 0) return null;
     if (

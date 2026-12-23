@@ -163,9 +163,9 @@ export function classifyCreateFailure(params: {
   if (httpMatch) {
     const code = httpMatch[1] ?? '503';
     if (input.highMem) {
-      return `Colab 后端返回 HTTP ${code}（${hw} 当前无可用资源或暂不支持该 High-RAM 规格），建议点击「去 High-RAM 重试」或切换其他显卡。`;
+      return `Colab 后端返回 HTTP ${code}（${hw} 当前无可用资源、暂不支持该 High-RAM 规格，或触发了 colab CLI 30 秒分配超时），建议点击「去 High-RAM 重试」、切换其他显卡，或前往 Colab 网页端创建后在实例列表点击「接管实例」。`;
     }
-    return `Colab 后端返回 HTTP ${code}（${hw} 当前算力紧张，CLI 自动重试后仍未分配到资源），建议稍后重试或切换其他显卡。`;
+    return `Colab 后端返回 HTTP ${code}（${hw} 触发了 colab CLI 30 秒分配超时或当前算力紧张，CLI 自动重试后仍未分配到资源），建议点击「打开 Colab 网页端」创建后回到实例列表「接管实例」，或切换其他显卡。`;
   }
 
   if (/allocation request for .* timed out|readtimeout/i.test(combined)) {

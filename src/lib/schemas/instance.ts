@@ -122,3 +122,18 @@ export const deleteInstanceRequestSchema = z.object({
 });
 
 export type DeleteInstanceRequest = z.infer<typeof deleteInstanceRequestSchema>;
+
+export const adoptInstanceRequestSchema = z.object({
+  endpoint: z
+    .string()
+    .trim()
+    .min(1, '实例端点不能为空')
+    .max(128, '实例端点长度不能超过 128 个字符')
+    .regex(
+      /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/,
+      '非法的 Colab 实例端点格式',
+    ),
+  sessionName: sessionNameSchema,
+});
+
+export type AdoptInstanceInput = z.infer<typeof adoptInstanceRequestSchema>;

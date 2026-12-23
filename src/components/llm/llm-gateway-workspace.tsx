@@ -68,6 +68,7 @@ export function LlmGatewayWorkspace() {
     () =>
       instances.filter(
         (inst) =>
+          inst.sessionName !== '?' &&
           inst.acceleratorType === 'gpu' &&
           inst.status !== 'provisioning' &&
           inst.status !== 'failed',
