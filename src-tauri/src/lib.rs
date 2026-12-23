@@ -1,7 +1,7 @@
 #[cfg(not(debug_assertions))]
 use std::fs;
 #[cfg(not(debug_assertions))]
-use std::io::{Read, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 #[cfg(not(debug_assertions))]
 use std::net::{SocketAddr, TcpListener, TcpStream};
 #[cfg(not(debug_assertions))]
@@ -11,6 +11,8 @@ use std::process::Child;
 use std::process::Command;
 #[cfg(any(unix, not(debug_assertions)))]
 use std::process::Stdio;
+#[cfg(not(debug_assertions))]
+use std::sync::Arc;
 use std::sync::Mutex;
 #[cfg(not(debug_assertions))]
 use std::thread;
@@ -137,6 +139,14 @@ fn probe_health(port: u16) -> bool {
     };
     let head = String::from_utf8_lossy(&buf[..n]);
     head.starts_with("HTTP/1.1 200") || head.starts_with("HTTP/1.0 200")
+}
+
+#[cfg(not(debug_assertions))]
+fn read_stderr_tail(stderr_tail: &Arc<Mutex<String>>) -> String {
+    stderr_tail
+        .lock()
+        .map(|s| s.trim().to_string())
+        .unwrap_or_default()
 }
 
 #[cfg(not(debug_assertions))]
@@ -291,11 +301,37 @@ pub fn run() {
                     .env("PATH", enriched_path)
                     .stdin(Stdio::null())
                     .stdout(Stdio::inherit())
-                    .stderr(Stdio::inherit())
+                    .stderr(Stdio::piped())
                     .spawn();
 
+                let stderr_tail = Arc::new(Mutex::new(String::new()));
                 match child {
-                    Ok(proc_child) => {
+                    Ok(mut proc_child) => {
+                        if let Some(stderr) = proc_child.stderr.take() {
+                            let tail_ref = Arc::clone(&stderr_tail);
+                            thread::spawn(move || {
+                                let reader = BufReader::new(stderr);
+                                for line in reader.lines().map_while(Result::ok) {
+                                    eprintln!("[sidecar] {line}");
+                                    if let Ok(mut buf) = tail_ref.lock() {
+                                        if !buf.is_empty() {
+                                            buf.push('\n');
+                                        }
+                                        buf.push_str(&line);
+                                        let char_count = buf.chars().count();
+                                        if char_count > 2000 {
+                                            let drop_count = char_count - 2000;
+                                            let cutoff = buf
+                                                .char_indices()
+                                                .nth(drop_count)
+                                                .map(|(idx, _)| idx)
+                                                .unwrap_or(0);
+                                            buf.drain(..cutoff);
+                                        }
+                                    }
+                                }
+                            });
+                        }
                         if let Ok(mut guard) = app.state::<SidecarState>().0.lock() {
                             *guard = Some(proc_child);
                         }
@@ -311,6 +347,7 @@ pub fn run() {
 
                 let monitor_handle = app_handle.clone();
                 let monitor_window = window.clone();
+                let monitor_stderr = Arc::clone(&stderr_tail);
                 thread::spawn(move || {
                     let deadline = Instant::now() + Duration::from_secs(30);
                     let target_url = Url::parse(&format!("http://127.0.0.1:{server_port}"))
@@ -330,20 +367,27 @@ pub fn run() {
                             .and_then(|mut g| g.as_mut().and_then(|c| c.try_wait().ok().flatten()));
 
                         if let Some(status) = exited {
-                            show_loader_error(
-                                &monitor_window,
-                                &format!("本地 Next.js 服务提前退出（状态：{status}）。请检查终端日志或重新启动应用。"),
-                            );
+                            thread::sleep(Duration::from_millis(120));
+                            let tail = read_stderr_tail(&monitor_stderr);
+                            let msg = if tail.is_empty() {
+                                format!("本地 Next.js 服务提前退出（状态：{status}）。请重新启动应用或从终端启动查看完整日志。")
+                            } else {
+                                format!("本地 Next.js 服务提前退出（状态：{status}）：\n\n{tail}")
+                            };
+                            show_loader_error(&monitor_window, &msg);
                             return;
                         }
 
                         thread::sleep(Duration::from_millis(150));
                     }
 
-                    show_loader_error(
-                        &monitor_window,
-                        "等待本地服务 /api/health 就绪超时（30 秒）。请尝试重启应用。",
-                    );
+                    let tail = read_stderr_tail(&monitor_stderr);
+                    let msg = if tail.is_empty() {
+                        "等待本地服务 /api/health 就绪超时（30 秒）。请尝试重启应用。".to_string()
+                    } else {
+                        format!("等待本地服务 /api/health 就绪超时（30 秒）：\n\n{tail}")
+                    };
+                    show_loader_error(&monitor_window, &msg);
                 });
             }
 
