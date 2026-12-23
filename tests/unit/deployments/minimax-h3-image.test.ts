@@ -97,6 +97,11 @@ describe('MiniMax-H3-Image deployment module', () => {
     expect(script).toContain('[REUSE shared MiniMax-H3 cache]');
     expect(script).toContain('/content/cache/minimax-h3-image');
     expect(script).toContain('HF_HUB_ENABLE_HF_TRANSFER');
+    expect(script).toContain('def stop_existing_process(');
+    expect(script).toContain('subprocess.Popen(');
+    expect(script).toContain('torch.cuda.is_available()');
+    expect(script).toContain('_hf_stage');
+    expect(script).toContain('shutil.move(str(dl_path), str(target_file))');
   });
 
   it('generates valid 4-cell nbformat 4.5 notebook and safe CLI steps', () => {

@@ -124,6 +124,7 @@ describe('HF GGUF LLM deployment module', () => {
     expect(script).toContain('"--list-devices"');
     expect(script).toContain('"CUDA" not in dev_out.upper()');
     expect(script).toContain('"-np", "1"');
+    expect(script).toContain('def stop_existing_process(');
 
     const advice = getHfGgufLlmOptimizationAdvice(
       'T4',

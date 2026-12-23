@@ -760,10 +760,21 @@ def sync_weights():
     return model_path, mmproj_path
 
 
+def stop_existing_process(pgrep_args, label):
+    run(["pkill"] + pgrep_args, check=False)
+    for _ in range(20):
+        res = subprocess.run(["pgrep"] + pgrep_args, capture_output=True)
+        if res.returncode != 0:
+            return
+        time.sleep(0.5)
+    print(f"[WARN] 旧 {label} 进程未在 10s 内退出，发送 SIGKILL", flush=True)
+    run(["pkill", "-9"] + pgrep_args, check=False)
+    time.sleep(1)
+
+
 def launch_and_wait_llama_server(server_bin: Path, model_path: Path, mmproj_path):
     print(f"==> 5/5 启动 llama-server (127.0.0.1:{REMOTE_PORT}) 并等待 /health 就绪", flush=True)
-    run(["pkill", "-x", "llama-server"], check=False)
-    time.sleep(1)
+    stop_existing_process(["-x", "llama-server"], "llama-server")
 
     cmd = [
         str(server_bin),

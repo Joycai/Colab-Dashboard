@@ -497,12 +497,54 @@ WEIGHT_MANIFEST = json.loads(${JSON.stringify(filesJson)})
 
 def run(cmd, check=True, env=None):
     print(f"[RUN] {' '.join(cmd)}", flush=True)
-    return subprocess.run(cmd, check=check, env=env)
+    proc = subprocess.Popen(
+        cmd,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        bufsize=1,
+        env=env,
+    )
+    if proc.stdout is not None:
+        for line in proc.stdout:
+            print(line, end="", flush=True)
+    returncode = proc.wait()
+    if check and returncode != 0:
+        raise subprocess.CalledProcessError(returncode, cmd)
+    return returncode
+
+
+def stop_existing_process(pgrep_args, label):
+    run(["pkill"] + pgrep_args, check=False)
+    for _ in range(20):
+        res = subprocess.run(["pgrep"] + pgrep_args, capture_output=True)
+        if res.returncode != 0:
+            return
+        time.sleep(0.5)
+    print(f"[WARN] 旧 {label} 进程未在 10s 内退出，发送 SIGKILL", flush=True)
+    run(["pkill", "-9"] + pgrep_args, check=False)
+    time.sleep(1)
 
 
 def check_gpu():
     print("==> 1/5 检查 GPU 与磁盘状态", flush=True)
     run(["nvidia-smi"], check=False)
+    try:
+        import torch  # type: ignore
+
+        if not torch.cuda.is_available():
+            print(
+                "[ERROR] 未检测到可用的 CUDA GPU（torch.cuda.is_available() == False），请确认当前实例为 GPU 运行时且安装了 CUDA 版 PyTorch。",
+                file=sys.stderr,
+                flush=True,
+            )
+            sys.exit(1)
+        print(
+            f"[OK] PyTorch CUDA 可用: {torch.cuda.get_device_name(0)} (torch {torch.__version__}, CUDA {torch.version.cuda})",
+            flush=True,
+        )
+    except ImportError:
+        print("[WARN] 尚未安装 PyTorch，将在 ComfyUI 依赖安装阶段补齐。", flush=True)
     total, used, free = shutil.disk_usage("/content")
     print(
         f"[DISK] /content total={total // (1024**3)}GB free={free // (1024**3)}GB",
@@ -681,7 +723,7 @@ def sync_weights_with_drive():
 def launch_comfyui():
     print("==> 5/5 启动 ComfyUI 服务", flush=True)
     # 重要：此处绝不附加全局 SageAttention CLI 标志；所有加速均在工作流节点层按需启用
-    run(["pkill", "-f", "ComfyUI/main.py"], check=False)
+    stop_existing_process(["-f", "ComfyUI/main.py"], "ComfyUI")
 
     cmd_str = " ".join([sys.executable, f"{COMFY_DIR}/main.py"] + LAUNCH_FLAGS)
     compile_env = "export TORCHINDUCTOR_CACHE_DIR=/content/cache/torch_compile\\n" if ENABLE_TORCH_COMPILE else ""

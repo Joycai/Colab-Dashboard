@@ -71,6 +71,9 @@ describe('Qwen-Image-Edit-2511 deployment module', () => {
     expect(script).not.toContain('--use-sage-attention');
     expect(script).toContain('HfApi().list_repo_files');
     expect(script).toContain('/content/cache/qwen-image-edit-2511');
+    expect(script).toContain('def stop_existing_process(');
+    expect(script).toContain('subprocess.Popen(');
+    expect(script).toContain('torch.cuda.is_available()');
   });
 
   it('generates valid 4-cell nbformat 4.5 notebook, advice, and sanitized CLI steps', () => {
