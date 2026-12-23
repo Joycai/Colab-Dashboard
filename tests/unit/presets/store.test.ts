@@ -27,11 +27,11 @@ afterEach(async () => {
 });
 
 describe('presets store', () => {
-  it('auto-seeds 9 starter presets (including MiniMax-H3, MiniMax-H3-Image, Qwen-Edit-2511, HF GGUF LLM, and Gemma 4 31B writing) with schemaVersion 1 and leaves no temp files', async () => {
+  it('auto-seeds 11 starter presets (including MiniMax-H3, MiniMax-H3-Image, Qwen-Edit-2511, HF GGUF LLM, Gemma 4 31B writing, Gemma 4 26B-A4B MoE, and Gemma 4 26B-A4B Heretic) with schemaVersion 1 and leaves no temp files', async () => {
     const dir = await makeTempDir();
     const presets = await listPresets(dir);
 
-    expect(presets).toHaveLength(9);
+    expect(presets).toHaveLength(11);
     expect(presets.map((p) => p.id)).toEqual([
       'preset-cpu-standard',
       'preset-t4-standard',
@@ -42,6 +42,8 @@ describe('presets store', () => {
       'preset-qwen-image-edit-2511-deploy',
       'preset-hf-gguf-llm-deploy',
       'preset-gemma4-31b-writing-deploy',
+      'preset-gemma4-26b-a4b-moe-deploy',
+      'preset-gemma4-26b-a4b-heretic-deploy',
     ]);
 
     const minimax = presets.find((p) => p.id === 'preset-minimax-h3-deploy');
@@ -85,6 +87,40 @@ describe('presets store', () => {
       expect(gemma4.deployment.moeOffloadMode).toBe('none');
     }
 
+    const gemma4Moe = presets.find(
+      (p) => p.id === 'preset-gemma4-26b-a4b-moe-deploy',
+    );
+    expect(gemma4Moe?.deployment?.templateId).toBe('hf-gguf-llm');
+    expect(gemma4Moe?.acceleratorModel).toBe('L4');
+    expect(gemma4Moe?.highMem).toBe(false);
+    if (gemma4Moe?.deployment?.templateId === 'hf-gguf-llm') {
+      expect(gemma4Moe.deployment.hfRepoId).toBe(
+        'mradermacher/gemma-4-26B-A4B-it-abliterated-GGUF',
+      );
+      expect(gemma4Moe.deployment.modelAlias).toBe(
+        'gemma-4-26b-a4b-abliterated',
+      );
+      expect(gemma4Moe.deployment.ctxSize).toBe(32768);
+      expect(gemma4Moe.deployment.moeOffloadMode).toBe('auto');
+    }
+
+    const gemma4Heretic = presets.find(
+      (p) => p.id === 'preset-gemma4-26b-a4b-heretic-deploy',
+    );
+    expect(gemma4Heretic?.deployment?.templateId).toBe('hf-gguf-llm');
+    expect(gemma4Heretic?.acceleratorModel).toBe('L4');
+    expect(gemma4Heretic?.highMem).toBe(false);
+    if (gemma4Heretic?.deployment?.templateId === 'hf-gguf-llm') {
+      expect(gemma4Heretic.deployment.hfRepoId).toBe(
+        'mradermacher/gemma-4-26B-A4B-it-ultra-uncensored-heretic-GGUF',
+      );
+      expect(gemma4Heretic.deployment.modelAlias).toBe(
+        'gemma-4-26b-a4b-heretic',
+      );
+      expect(gemma4Heretic.deployment.ctxSize).toBe(32768);
+      expect(gemma4Heretic.deployment.moeOffloadMode).toBe('auto');
+    }
+
     const files = await fs.readdir(dir);
     expect(files).toEqual(['presets.json']);
 
@@ -92,7 +128,7 @@ describe('presets store', () => {
       await fs.readFile(path.join(dir, 'presets.json'), 'utf8'),
     );
     expect(raw.schemaVersion).toBe(1);
-    expect(raw.presets).toHaveLength(9);
+    expect(raw.presets).toHaveLength(11);
   });
 
   it('migrates legacy 4-preset files to include MiniMax-H3, MiniMax-H3-Image, and HF GGUF LLM and respects dismissedBuiltins after delete', async () => {
@@ -137,6 +173,12 @@ describe('presets store', () => {
     expect(
       migrated.some((p) => p.id === 'preset-gemma4-31b-writing-deploy'),
     ).toBe(true);
+    expect(
+      migrated.some((p) => p.id === 'preset-gemma4-26b-a4b-moe-deploy'),
+    ).toBe(true);
+    expect(
+      migrated.some((p) => p.id === 'preset-gemma4-26b-a4b-heretic-deploy'),
+    ).toBe(true);
 
     const deleted = await deletePreset('preset-minimax-h3-deploy', dir);
     expect(deleted).toBe(true);
@@ -157,6 +199,16 @@ describe('presets store', () => {
       dir,
     );
     expect(deletedGemma4).toBe(true);
+    const deletedGemma4Moe = await deletePreset(
+      'preset-gemma4-26b-a4b-moe-deploy',
+      dir,
+    );
+    expect(deletedGemma4Moe).toBe(true);
+    const deletedGemma4Heretic = await deletePreset(
+      'preset-gemma4-26b-a4b-heretic-deploy',
+      dir,
+    );
+    expect(deletedGemma4Heretic).toBe(true);
 
     const afterDelete = await listPresets(dir);
     expect(afterDelete.some((p) => p.id === 'preset-minimax-h3-deploy')).toBe(
@@ -173,6 +225,12 @@ describe('presets store', () => {
     );
     expect(
       afterDelete.some((p) => p.id === 'preset-gemma4-31b-writing-deploy'),
+    ).toBe(false);
+    expect(
+      afterDelete.some((p) => p.id === 'preset-gemma4-26b-a4b-moe-deploy'),
+    ).toBe(false);
+    expect(
+      afterDelete.some((p) => p.id === 'preset-gemma4-26b-a4b-heretic-deploy'),
     ).toBe(false);
     expect(afterDelete.some((p) => p.id === 'preset-custom-keep')).toBe(true);
   });

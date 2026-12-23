@@ -347,3 +347,47 @@ export const DEFAULT_GEMMA4_31B_WRITING_DEPLOYMENT: HfGgufLlmDeploymentConfig =
     requireApiKey: false,
     exposureMode: 'ssh-tunnel',
   };
+
+export const DEFAULT_GEMMA4_26B_A4B_MOE_DEPLOYMENT: HfGgufLlmDeploymentConfig =
+  {
+    templateId: 'hf-gguf-llm',
+    hfRepoId: 'mradermacher/gemma-4-26B-A4B-it-abliterated-GGUF',
+    quantPreference: 'auto',
+    customGgufFile: undefined,
+    mmprojFile: undefined,
+    modelAlias: 'gemma-4-26b-a4b-abliterated',
+    ctxSize: 32768,
+    kvCacheType: 'q8_0',
+    enableFlashAttention: true,
+    enableJinja: true,
+    moeOffloadMode: 'auto',
+    driveModelDir: DEFAULT_LLM_DRIVE_MODEL_DIR,
+    driveCacheMode: 'nvme-sync',
+    enableHfTransfer: true,
+    remotePort: 18080,
+    localPort: 8080,
+    requireApiKey: false,
+    exposureMode: 'ssh-tunnel',
+  };
+
+export const DEFAULT_GEMMA4_26B_A4B_HERETIC_DEPLOYMENT: HfGgufLlmDeploymentConfig =
+  {
+    templateId: 'hf-gguf-llm',
+    hfRepoId: 'mradermacher/gemma-4-26B-A4B-it-ultra-uncensored-heretic-GGUF',
+    quantPreference: 'auto',
+    customGgufFile: undefined,
+    mmprojFile: undefined,
+    modelAlias: 'gemma-4-26b-a4b-heretic',
+    ctxSize: 32768,
+    kvCacheType: 'q8_0',
+    enableFlashAttention: true,
+    enableJinja: true,
+    moeOffloadMode: 'auto',
+    driveModelDir: DEFAULT_LLM_DRIVE_MODEL_DIR,
+    driveCacheMode: 'nvme-sync',
+    enableHfTransfer: true,
+    remotePort: 18080,
+    localPort: 8080,
+    requireApiKey: false,
+    exposureMode: 'ssh-tunnel',
+  };
