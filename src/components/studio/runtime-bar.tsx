@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   ChevronDown,
   Cpu,
@@ -49,7 +49,7 @@ export function RuntimeBar({
   const [useDriveCache, setUseDriveCache] = useState(false);
   const [driveModalOpen, setDriveModalOpen] = useState(false);
   const [logsExpanded, setLogsExpanded] = useState(false);
-  const [actionBusy, setActionBusy] = useState<'prepare' | 'tunnel' | null>(
+  const [actionBusy, setActionBusy] = useState<'prepare' | 'cancel' | 'tunnel' | null>(
     null,
   );
 
@@ -71,7 +71,13 @@ export function RuntimeBar({
   const isPreparing = runtime?.prepareState === 'preparing';
   const comfyReady = Boolean(runtime?.comfyReady);
 
-  const handlePrepare = async () => {
+  useEffect(() => {
+    if (runtime?.prepareState === 'error' && runtime.logTail.length > 0) {
+      setLogsExpanded(true);
+    }
+  }, [runtime?.prepareState, runtime?.logTail.length]);
+
+  const handlePrepare = async (force = false) => {
     if (!selectedSession) return;
     setActionBusy('prepare');
     try {
@@ -92,12 +98,15 @@ export function RuntimeBar({
           promptEnhancer: 'none',
           attentionMode: 'sdpa-flash',
           useDriveCache,
+          force,
         }),
       });
       setLogsExpanded(true);
       notify({
         type: 'success',
-        message: `已开始初始化 ${targetModelLabel} 运行时，请在下方观察实时进度。`,
+        message: force
+          ? `已终止旧任务并重新初始化 ${targetModelLabel} 运行时，请在下方观察实时进度。`
+          : `已开始初始化 ${targetModelLabel} 运行时，请在下方观察实时进度。`,
       });
       await onRefreshRuntime(selectedSession);
     } catch (err) {
@@ -105,6 +114,30 @@ export function RuntimeBar({
         type: 'error',
         message:
           err instanceof ApiClientError ? err.message : '启动运行时初始化失败',
+      });
+    } finally {
+      setActionBusy(null);
+    }
+  };
+
+  const handleCancelPrepare = async () => {
+    if (!selectedSession) return;
+    setActionBusy('cancel');
+    try {
+      await apiRequest<StudioRuntimeSnapshot>('/api/studio/runtime/prepare', {
+        method: 'DELETE',
+        body: JSON.stringify({ sessionName: selectedSession }),
+      });
+      notify({
+        type: 'success',
+        message: '已中止当前初始化任务，可重新初始化或切换其他服务。',
+      });
+      await onRefreshRuntime(selectedSession);
+    } catch (err) {
+      notify({
+        type: 'error',
+        message:
+          err instanceof ApiClientError ? err.message : '中止初始化失败',
       });
     } finally {
       setActionBusy(null);
@@ -253,19 +286,63 @@ export function RuntimeBar({
             </button>
           )}
 
-          <button
-            type="button"
-            disabled={!selectedSession || isPreparing || actionBusy !== null}
-            onClick={() => void handlePrepare()}
-            className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            {isPreparing || actionBusy === 'prepare' ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            ) : (
-              <Play className="h-3.5 w-3.5" />
-            )}
-            <span>{isPreparing ? '环境初始化中…' : '一键准备环境'}</span>
-          </button>
+          {isPreparing ? (
+            <>
+              <button
+                type="button"
+                disabled={!selectedSession || actionBusy !== null}
+                onClick={() => void handleCancelPrepare()}
+                className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-xs font-medium text-rose-700 hover:bg-rose-100 disabled:opacity-50"
+              >
+                {actionBusy === 'cancel' && (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                )}
+                <span>中止初始化</span>
+              </button>
+              <button
+                type="button"
+                disabled={!selectedSession || actionBusy !== null}
+                onClick={() => void handlePrepare(true)}
+                className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {actionBusy === 'prepare' ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Play className="h-3.5 w-3.5" />
+                )}
+                <span>强制重装</span>
+              </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              disabled={!selectedSession || actionBusy !== null}
+              onClick={() =>
+                void handlePrepare(
+                  runtime?.prepareState === 'error' ||
+                    (comfyReady &&
+                      Boolean(runtime?.preparedModelId) &&
+                      runtime?.preparedModelId !== targetModelId),
+                )
+              }
+              className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {actionBusy === 'prepare' ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Play className="h-3.5 w-3.5" />
+              )}
+              <span>
+                {runtime?.prepareState === 'error'
+                  ? '重新初始化'
+                  : comfyReady &&
+                      runtime?.preparedModelId &&
+                      runtime.preparedModelId !== targetModelId
+                    ? `切换部署 ${targetModelLabel}`
+                    : '一键准备环境'}
+              </span>
+            </button>
+          )}
 
           {runtime?.tunnel?.status === 'connected' ? (
             <button

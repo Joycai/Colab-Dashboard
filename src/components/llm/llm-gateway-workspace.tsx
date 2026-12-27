@@ -87,6 +87,7 @@ export function LlmGatewayWorkspace() {
   const [snapshot, setSnapshot] = useState<LlmRuntimeSnapshot | null>(null);
   const [loadingSnapshot, setLoadingSnapshot] = useState(false);
   const [preparing, setPreparing] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
   const [togglingTunnel, setTogglingTunnel] = useState(false);
   const [driveModalOpen, setDriveModalOpen] = useState(false);
   const [showLogs, setShowLogs] = useState(false);
@@ -193,6 +194,13 @@ export function LlmGatewayWorkspace() {
     return () => clearInterval(timer);
   }, [selectedSession, snapshot?.prepareState, fetchSnapshot]);
 
+  // Auto-expand logs whenever deployment enters error state
+  useEffect(() => {
+    if (snapshot?.prepareState === 'error' && snapshot.logTail.length > 0) {
+      setShowLogs(true);
+    }
+  }, [snapshot?.prepareState, snapshot?.logTail.length]);
+
   const canInteract =
     cliStatus?.status === 'ready' && authStatus?.status === 'authenticated';
 
@@ -205,7 +213,7 @@ export function LlmGatewayWorkspace() {
     }
   };
 
-  const handlePrepare = async () => {
+  const handlePrepare = async (options?: { force?: boolean }) => {
     if (!selectedSession || preparing) return;
     if (!validation.success) {
       notify({
@@ -226,6 +234,7 @@ export function LlmGatewayWorkspace() {
             sessionName: selectedSession,
             gpuModel: activeInstance?.acceleratorModel ?? null,
             useDriveCache,
+            force: Boolean(options?.force),
             config: validation.data,
           }),
         },
@@ -233,7 +242,9 @@ export function LlmGatewayWorkspace() {
       setSnapshot(next);
       notify({
         type: 'success',
-        message: '已下发 Hugging Face GGUF 部署与 llama-server 启动任务',
+        message: options?.force
+          ? '已终止旧任务并重新下发 Hugging Face GGUF 部署流程'
+          : '已下发 Hugging Face GGUF 部署与 llama-server 启动任务',
       });
     } catch (err) {
       notify({
@@ -243,6 +254,33 @@ export function LlmGatewayWorkspace() {
       });
     } finally {
       setPreparing(false);
+    }
+  };
+
+  const handleCancelPrepare = async () => {
+    if (!selectedSession || cancelling) return;
+    setCancelling(true);
+    try {
+      const next = await apiRequest<LlmRuntimeSnapshot>(
+        '/api/llm/runtime/prepare',
+        {
+          method: 'DELETE',
+          body: JSON.stringify({ sessionName: selectedSession }),
+        },
+      );
+      setSnapshot(next);
+      notify({
+        type: 'success',
+        message: '已中止当前 LLM 部署，可重新初始化或切换其他服务。',
+      });
+    } catch (err) {
+      notify({
+        type: 'error',
+        message:
+          err instanceof ApiClientError ? err.message : '中止部署失败',
+      });
+    } finally {
+      setCancelling(false);
     }
   };
 
@@ -842,31 +880,90 @@ export function LlmGatewayWorkspace() {
 
             {/* Action Buttons + Progress */}
             <div className="space-y-3 border-t border-slate-100 pt-3">
+              {snapshot?.prepareState === 'error' && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-[11px] text-rose-800">
+                  <div className="flex min-w-0 items-center gap-1.5">
+                    <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-rose-600" />
+                    <span className="truncate font-medium">{snapshot.stageText}</span>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={!canInteract || !selectedSession || preparing || !validation.success}
+                    onClick={() => void handlePrepare({ force: true })}
+                    className="shrink-0 rounded-lg bg-rose-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-rose-700 disabled:opacity-50"
+                  >
+                    重试初始化
+                  </button>
+                </div>
+              )}
+
               <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  disabled={
-                    !canInteract ||
-                    !selectedSession ||
-                    preparing ||
-                    isPreparing ||
-                    !validation.success
-                  }
-                  onClick={() => void handlePrepare()}
-                  className="inline-flex flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-slate-900 px-4 py-2.5 text-xs font-medium text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50"
-                >
-                  {preparing || isPreparing ? (
-                    <>
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      <span>正在部署并拉起 OpenAI API…</span>
-                    </>
-                  ) : (
-                    <>
-                      <Play className="h-3.5 w-3.5" />
-                      <span>一键部署并启动 OpenAI API</span>
-                    </>
-                  )}
-                </button>
+                {isPreparing ? (
+                  <>
+                    <button
+                      type="button"
+                      disabled={cancelling || !selectedSession}
+                      onClick={() => void handleCancelPrepare()}
+                      className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-700 hover:bg-rose-100 disabled:opacity-50"
+                    >
+                      {cancelling && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                      <span>中止部署</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={
+                        !canInteract ||
+                        !selectedSession ||
+                        preparing ||
+                        !validation.success
+                      }
+                      onClick={() => void handlePrepare({ force: true })}
+                      className="inline-flex flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-slate-900 px-4 py-2.5 text-xs font-medium text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      <RefreshCw className={`h-3.5 w-3.5 ${preparing ? 'animate-spin' : ''}`} />
+                      <span>强制重新初始化</span>
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={
+                      !canInteract ||
+                      !selectedSession ||
+                      preparing ||
+                      !validation.success
+                    }
+                    onClick={() =>
+                      void handlePrepare({
+                        force:
+                          snapshot?.prepareState === 'error' || serverReady,
+                      })
+                    }
+                    className="inline-flex flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-slate-900 px-4 py-2.5 text-xs font-medium text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    {preparing ? (
+                      <>
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        <span>正在部署并拉起 OpenAI API…</span>
+                      </>
+                    ) : (
+                      <>
+                        <Play className="h-3.5 w-3.5" />
+                        <span>
+                          {snapshot?.prepareState === 'error'
+                            ? '重新初始化并启动 OpenAI API'
+                            : serverReady &&
+                                (config.hfRepoId !== snapshot?.config.hfRepoId ||
+                                  config.modelAlias !== snapshot?.config.modelAlias)
+                              ? '切换部署该模型'
+                              : serverReady
+                                ? '重新初始化 / 重启服务'
+                                : '一键部署并启动 OpenAI API'}
+                        </span>
+                      </>
+                    )}
+                  </button>
+                )}
 
                 {tunnelConnected ? (
                   <button

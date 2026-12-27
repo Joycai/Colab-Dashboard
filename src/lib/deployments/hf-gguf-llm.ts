@@ -784,6 +784,7 @@ def stop_existing_process(pgrep_args, label):
 
 def launch_and_wait_llama_server(server_bin: Path, model_path: Path, mmproj_path):
     print(f"==> 5/5 启动 llama-server (127.0.0.1:{REMOTE_PORT}) 并等待 /health 就绪", flush=True)
+    stop_existing_process(["-f", "ComfyUI/main.py"], "ComfyUI")
     stop_existing_process(["-x", "llama-server"], "llama-server")
 
     cmd = [

@@ -3,5 +3,13 @@
   "identifier": "default",
   "description": "Default capability for the main Colab Dashboard window",
   "windows": ["main"],
-  "permissions": ["core:default", "opener:default"]
+  "remote": {
+    "urls": [
+      "http://127.0.0.1:*",
+      "http://127.0.0.1:*/*",
+      "http://localhost:*",
+      "http://localhost:*/*"
+    ]
+  },
+  "permissions": ["core:default", "opener:default", "dialog:allow-open"]
 }

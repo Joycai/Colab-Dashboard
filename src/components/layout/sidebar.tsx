@@ -5,6 +5,7 @@ import { usePathname } from 'next/navigation';
 import {
   Bot,
   Clapperboard,
+  Film,
   FlaskConical,
   Layers,
   LayoutDashboard,
@@ -58,6 +59,13 @@ export function Sidebar() {
       label: '创作工坊',
       icon: Clapperboard,
       badge: 'BETA',
+      highlightBadge: false,
+    },
+    {
+      href: '/director',
+      label: '导演工作台',
+      icon: Film,
+      badge: '3D',
       highlightBadge: false,
     },
     {

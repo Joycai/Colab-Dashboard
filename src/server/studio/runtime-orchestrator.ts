@@ -36,6 +36,10 @@ import { getServerEnv } from '@/server/config/env';
 import { readSettings } from '@/server/config/settings-store';
 import { registerProcessCleanup } from '@/server/process/cleanup';
 import {
+  cancelOtherDeploymentsForSession,
+  registerDeploymentCancelHandler,
+} from '@/server/runtime/session-deployment-coordinator';
+import {
   extractChoiceListFromObjectInfo,
   getObjectInfo,
 } from './comfy-client';
@@ -61,9 +65,16 @@ interface PrepareJobState {
   logLines: string[];
   child: ChildProcess | null;
   mockTimer: NodeJS.Timeout | null;
+  killTimer: NodeJS.Timeout | null;
+  exitSettleTimer: NodeJS.Timeout | null;
+  connectionLostTimer: NodeJS.Timeout | null;
+  settled: boolean;
   tempScriptPath: string | null;
   updatedAt: string;
 }
+
+const FATAL_CONNECTION_LOST_RE =
+  /RuntimeError:\s*Connection was lost|WebSocketConnectionClosedException/i;
 
 interface RuntimeGlobalStore {
   prepares: Map<string, PrepareJobState>;
@@ -83,12 +94,19 @@ function getRuntimeStore(): RuntimeGlobalStore {
     const store = globalForRuntime.__colabDashboardStudioRuntime;
     if (!store) return;
     for (const prep of store.prepares.values()) {
+      prep.settled = true;
       terminatePrepareState(prep);
     }
     store.prepares.clear();
   });
   return globalForRuntime.__colabDashboardStudioRuntime;
 }
+
+// Register immediately at module load so cross-domain switches can tear down
+// an active Studio tunnel even if no prepare job ran in this domain yet.
+registerDeploymentCancelHandler('studio', (sessionName, options) => {
+  cancelPrepareRuntimeInternal(sessionName, options);
+});
 
 function appendLogLines(state: PrepareJobState, chunkText: string): void {
   const lines = chunkText
@@ -122,6 +140,30 @@ function appendLogLines(state: PrepareJobState, chunkText: string): void {
       state.progressPercent = 90;
     } else if (line.includes('[DRIVE_MOUNTED_OK]')) {
       markSessionDriveMounted(state.sessionName, true);
+    }
+
+    if (
+      state.prepareState === 'preparing' &&
+      !state.connectionLostTimer &&
+      FATAL_CONNECTION_LOST_RE.test(line)
+    ) {
+      state.connectionLostTimer = setTimeout(() => {
+        state.connectionLostTimer = null;
+        if (state.settled || state.prepareState !== 'preparing') return;
+        const active = getRuntimeStore().prepares.get(state.sessionName);
+        if (active !== state) return;
+        state.settled = true;
+        terminatePrepareState(state);
+        state.prepareState = 'error';
+        state.stageText =
+          'Colab 远端连接中断（Connection was lost），请点击「重新初始化」重试';
+        state.logLines.push('[WATCHDOG] 检测到连接中断且进程未退出，已强制中止并释放状态');
+        if (state.logLines.length > 80) {
+          state.logLines = state.logLines.slice(-80);
+        }
+        state.updatedAt = new Date().toISOString();
+      }, 6_000);
+      state.connectionLostTimer.unref();
     }
   }
 
@@ -527,6 +569,7 @@ def sync_weights():
 
 def launch_and_wait_comfy():
     print("==> 5/5 启动 ComfyUI 服务并等待 HTTP API 就绪", flush=True)
+    stop_existing_process(["-x", "llama-server"], "llama-server")
     stop_existing_process(["-f", "ComfyUI/main.py"], "ComfyUI")
 
     log_f = open("/content/comfyui.log", "w", encoding="utf-8")
@@ -570,17 +613,72 @@ function terminatePrepareState(state: PrepareJobState): void {
     clearInterval(state.mockTimer);
     state.mockTimer = null;
   }
-  if (state.child && !state.child.killed && state.child.exitCode === null) {
+  if (state.exitSettleTimer) {
+    clearTimeout(state.exitSettleTimer);
+    state.exitSettleTimer = null;
+  }
+  if (state.connectionLostTimer) {
+    clearTimeout(state.connectionLostTimer);
+    state.connectionLostTimer = null;
+  }
+  if (state.killTimer) {
+    clearTimeout(state.killTimer);
+    state.killTimer = null;
+  }
+  const child = state.child;
+  if (child && !child.killed && child.exitCode === null) {
     try {
-      state.child.kill('SIGTERM');
+      child.kill('SIGTERM');
     } catch {
       // ignore
     }
+    state.killTimer = setTimeout(() => {
+      state.killTimer = null;
+      if (!child.killed && child.exitCode === null) {
+        try {
+          child.kill('SIGKILL');
+        } catch {
+          // ignore
+        }
+      }
+    }, 2_000);
+    state.killTimer.unref();
   }
   if (state.tempScriptPath) {
     void fs.rm(state.tempScriptPath, { force: true }).catch(() => undefined);
     state.tempScriptPath = null;
   }
+}
+
+function cancelPrepareRuntimeInternal(
+  sessionName: string,
+  options?: { closeTunnel?: boolean },
+): void {
+  const store = getRuntimeStore();
+  const existing = store.prepares.get(sessionName);
+  if (existing) {
+    existing.settled = true;
+    terminatePrepareState(existing);
+    existing.prepareState = 'idle';
+    existing.progressPercent = 0;
+    existing.stageText = '已中止初始化，可重新初始化或切换其他服务';
+    existing.logLines.push('[CANCEL] 已中止当前 Studio 初始化任务');
+    if (existing.logLines.length > 80) {
+      existing.logLines = existing.logLines.slice(-80);
+    }
+    existing.updatedAt = new Date().toISOString();
+  }
+  if (options?.closeTunnel) {
+    closeStudioTunnel(sessionName);
+  }
+}
+
+export async function cancelPrepareRuntime(
+  sessionName: string,
+  options?: { closeTunnel?: boolean },
+): Promise<StudioRuntimeSnapshot> {
+  cancelPrepareRuntimeInternal(sessionName, options);
+  return getRuntimeSnapshot(sessionName);
 }
 
 export async function startPrepareRuntime(
@@ -589,13 +687,24 @@ export async function startPrepareRuntime(
   const envCfg = getServerEnv();
   const store = getRuntimeStore();
 
+  // Always cancel any conflicting deployment on other domains (e.g. LLM/llama-server)
+  cancelOtherDeploymentsForSession('studio', input.sessionName);
+
   const existing = store.prepares.get(input.sessionName);
-  if (existing && existing.prepareState === 'preparing') {
+  if (
+    existing &&
+    existing.prepareState === 'preparing' &&
+    !input.force &&
+    existing.modelId === input.modelId
+  ) {
     return getRuntimeSnapshot(input.sessionName);
   }
   if (existing) {
+    existing.settled = true;
     terminatePrepareState(existing);
   }
+  // Close any stale tunnel pointing at the previous/dying ComfyUI instance.
+  closeStudioTunnel(input.sessionName);
 
   const state: PrepareJobState = {
     sessionName: input.sessionName,
@@ -610,6 +719,10 @@ export async function startPrepareRuntime(
     ],
     child: null,
     mockTimer: null,
+    killTimer: null,
+    exitSettleTimer: null,
+    connectionLostTimer: null,
+    settled: false,
     tempScriptPath: null,
     updatedAt: new Date().toISOString(),
   };
@@ -634,11 +747,19 @@ export async function startPrepareRuntime(
     ];
     let idx = 0;
     state.mockTimer = setInterval(() => {
+      if (state.settled || store.prepares.get(input.sessionName) !== state) {
+        if (state.mockTimer) {
+          clearInterval(state.mockTimer);
+          state.mockTimer = null;
+        }
+        return;
+      }
       if (idx >= stages.length) {
         if (state.mockTimer) {
           clearInterval(state.mockTimer);
           state.mockTimer = null;
         }
+        state.settled = true;
         state.prepareState = 'ready';
         state.stageText = 'ComfyUI 与本地隧道已就绪（Mock）';
         state.progressPercent = 100;
@@ -650,6 +771,7 @@ export async function startPrepareRuntime(
       appendLogLines(state, step.msg);
       state.progressPercent = step.pct;
       if (idx === stages.length) {
+        state.settled = true;
         state.prepareState = 'ready';
         state.stageText = 'ComfyUI 与本地隧道已就绪（Mock）';
         void ensureStudioTunnel(input.sessionName).catch(() => undefined);
@@ -720,25 +842,23 @@ export async function startPrepareRuntime(
     throw err;
   }
 
-  child.stdout?.on('data', (chunk: Buffer) => {
-    appendLogLines(state, chunk.toString('utf8'));
-  });
+  const isCurrent = () => store.prepares.get(input.sessionName) === state;
 
-  child.stderr?.on('data', (chunk: Buffer) => {
-    appendLogLines(state, chunk.toString('utf8'));
-  });
-
-  child.on('error', (err) => {
-    state.prepareState = 'error';
-    state.stageText = redactSensitiveText(err.message);
-    state.updatedAt = new Date().toISOString();
-    if (state.tempScriptPath) {
-      void fs.rm(state.tempScriptPath, { force: true }).catch(() => undefined);
-      state.tempScriptPath = null;
+  const finalizeClose = (code: number | null) => {
+    if (state.settled || !isCurrent()) return;
+    state.settled = true;
+    if (state.exitSettleTimer) {
+      clearTimeout(state.exitSettleTimer);
+      state.exitSettleTimer = null;
     }
-  });
-
-  child.on('close', (code) => {
+    if (state.connectionLostTimer) {
+      clearTimeout(state.connectionLostTimer);
+      state.connectionLostTimer = null;
+    }
+    if (state.killTimer) {
+      clearTimeout(state.killTimer);
+      state.killTimer = null;
+    }
     if (state.tempScriptPath) {
       void fs.rm(state.tempScriptPath, { force: true }).catch(() => undefined);
       state.tempScriptPath = null;
@@ -749,6 +869,7 @@ export async function startPrepareRuntime(
       state.updatedAt = new Date().toISOString();
       void ensureStudioTunnel(input.sessionName)
         .then((tunnel) => {
+          if (!isCurrent()) return;
           state.prepareState = tunnel.comfyReady ? 'ready' : 'error';
           state.progressPercent = tunnel.comfyReady ? 100 : 95;
           state.stageText = tunnel.comfyReady
@@ -757,6 +878,7 @@ export async function startPrepareRuntime(
           state.updatedAt = new Date().toISOString();
         })
         .catch((err) => {
+          if (!isCurrent()) return;
           state.prepareState = 'error';
           if (err instanceof ColabAdapterError && err.details) {
             const redactedLines = redactSensitiveText(err.details)
@@ -782,10 +904,47 @@ export async function startPrepareRuntime(
           state.updatedAt = new Date().toISOString();
         });
     } else {
+      const fatalLine = [...state.logLines]
+        .slice(-10)
+        .reverse()
+        .find((l) => /RuntimeError:|\[ERROR\]|Traceback|Connection was lost/i.test(l));
       state.prepareState = 'error';
-      state.stageText = `部署脚本退出异常（code=${code ?? 'unknown'}）`;
+      state.stageText = fatalLine
+        ? `部署脚本退出异常（code=${code ?? 'unknown'}）：${fatalLine.slice(0, 140)}`
+        : `部署脚本退出异常（code=${code ?? 'unknown'}）`;
       state.updatedAt = new Date().toISOString();
     }
+  };
+
+  child.stdout?.on('data', (chunk: Buffer) => {
+    if (!isCurrent()) return;
+    appendLogLines(state, chunk.toString('utf8'));
+  });
+
+  child.stderr?.on('data', (chunk: Buffer) => {
+    if (!isCurrent()) return;
+    appendLogLines(state, chunk.toString('utf8'));
+  });
+
+  child.on('error', (err) => {
+    if (state.settled || !isCurrent()) return;
+    state.settled = true;
+    state.prepareState = 'error';
+    state.stageText = redactSensitiveText(err.message);
+    state.updatedAt = new Date().toISOString();
+    terminatePrepareState(state);
+  });
+
+  child.on('exit', (code) => {
+    if (state.settled || !isCurrent()) return;
+    state.exitSettleTimer = setTimeout(() => {
+      finalizeClose(code);
+    }, 1_500);
+    state.exitSettleTimer.unref();
+  });
+
+  child.on('close', (code) => {
+    finalizeClose(code);
   });
 
   return getRuntimeSnapshot(input.sessionName);
@@ -865,7 +1024,7 @@ export async function getRuntimeSnapshot(
   let stageText = prep?.stageText ?? '尚未连接到 ComfyUI';
   let progressPercent = prep?.progressPercent ?? 0;
 
-  if (prepareState !== 'preparing' && comfyReady) {
+  if (prepareState === 'idle' && comfyReady) {
     prepareState = 'ready';
     stageText =
       envCfg.cliMode === 'mock'
@@ -898,6 +1057,7 @@ export function cleanupSessionStudioResources(sessionName: string): void {
   const store = getRuntimeStore();
   const prep = store.prepares.get(sessionName);
   if (prep) {
+    prep.settled = true;
     terminatePrepareState(prep);
     store.prepares.delete(sessionName);
   }
