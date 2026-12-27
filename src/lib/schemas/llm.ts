@@ -9,6 +9,7 @@ export const llmRuntimePrepareRequestSchema = z.object({
   sessionName: sessionNameSchema,
   gpuModel: z.string().trim().max(32).nullable().optional(),
   useDriveCache: z.boolean().default(true),
+  force: z.boolean().default(false),
   config: hfGgufLlmDeploymentConfigSchema.default(
     DEFAULT_HF_GGUF_LLM_DEPLOYMENT,
   ),
@@ -16,6 +17,14 @@ export const llmRuntimePrepareRequestSchema = z.object({
 
 export type LlmRuntimePrepareRequest = z.infer<
   typeof llmRuntimePrepareRequestSchema
+>;
+
+export const llmRuntimeCancelRequestSchema = z.object({
+  sessionName: sessionNameSchema,
+});
+
+export type LlmRuntimeCancelRequest = z.infer<
+  typeof llmRuntimeCancelRequestSchema
 >;
 
 export const llmTunnelRequestSchema = z.object({

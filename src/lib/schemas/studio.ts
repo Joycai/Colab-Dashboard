@@ -402,12 +402,21 @@ export const studioRuntimePrepareRequestSchema = z.object({
   enableExtractOutfitLora: z.boolean().default(true),
   attentionMode: z.enum(MINIMAX_H3_ATTENTION_MODES).default('sdpa-flash'),
   useDriveCache: z.boolean().default(false),
+  force: z.boolean().default(false),
   driveModelDir: driveModelDirSchema.optional(),
   driveCacheMode: z.enum(DRIVE_CACHE_MODES).optional(),
 });
 
 export type StudioRuntimePrepareRequest = z.infer<
   typeof studioRuntimePrepareRequestSchema
+>;
+
+export const studioRuntimeCancelRequestSchema = z.object({
+  sessionName: sessionNameSchema,
+});
+
+export type StudioRuntimeCancelRequest = z.infer<
+  typeof studioRuntimeCancelRequestSchema
 >;
 
 export const studioTunnelRequestSchema = z.object({
