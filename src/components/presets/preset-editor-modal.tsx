@@ -895,7 +895,7 @@ export function PresetEditorModal({
                       type="number"
                       min={2048}
                       max={131072}
-                      step={1024}
+                      step={1}
                       value={llmConfig.ctxSize}
                       disabled={submitting}
                       onChange={(e) =>

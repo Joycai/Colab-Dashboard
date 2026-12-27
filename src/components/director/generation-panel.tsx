@@ -778,6 +778,7 @@ export function GenerationPanel({
                       ) : type === 'number' || type === 'integer' ? (
                         <input
                           type="number"
+                          step={type === 'integer' ? 1 : 'any'}
                           value={val === undefined ? '' : String(val)}
                           onChange={(e) => {
                             const num = Number(e.target.value);

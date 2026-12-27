@@ -44,6 +44,35 @@ import type {
 
 type SnippetTab = 'python' | 'curl' | 'gui';
 
+export const DEFAULT_LLM_TEMPERATURE = 0.7;
+export const DEFAULT_LLM_MAX_TOKENS = 512;
+
+export function parseLlmTemperature(raw: string): number {
+  const trimmed = raw.trim();
+  if (!trimmed) return DEFAULT_LLM_TEMPERATURE;
+  const parsed = Number(trimmed);
+  if (!Number.isFinite(parsed)) return DEFAULT_LLM_TEMPERATURE;
+  return Math.min(2, Math.max(0, parsed));
+}
+
+export function parseLlmMaxTokens(raw: string): number {
+  const trimmed = raw.trim();
+  if (!trimmed) return DEFAULT_LLM_MAX_TOKENS;
+  const parsed = Number(trimmed);
+  if (!Number.isFinite(parsed)) return DEFAULT_LLM_MAX_TOKENS;
+  return Math.min(4096, Math.max(16, Math.round(parsed)));
+}
+
+export function parseLlmSmokeTestParams(input: {
+  temperatureText: string;
+  maxTokensText: string;
+}): { temperature: number; maxTokens: number } {
+  return {
+    temperature: parseLlmTemperature(input.temperatureText),
+    maxTokens: parseLlmMaxTokens(input.maxTokensText),
+  };
+}
+
 export function LlmGatewayWorkspace() {
   const searchParams = useSearchParams();
   const {
@@ -100,8 +129,12 @@ export function LlmGatewayWorkspace() {
   const [prompt, setPrompt] = useState(
     '请用中文简短自我介绍，并确认当前 OpenAI API 通路工作正常。',
   );
-  const [temperature, setTemperature] = useState(0.7);
-  const [maxTokens, setMaxTokens] = useState(512);
+  const [temperatureText, setTemperatureText] = useState(
+    String(DEFAULT_LLM_TEMPERATURE),
+  );
+  const [maxTokensText, setMaxTokensText] = useState(
+    String(DEFAULT_LLM_MAX_TOKENS),
+  );
   const [chatting, setChatting] = useState(false);
   const [chatResult, setChatResult] = useState<LlmChatResponse | null>(null);
   const [chatError, setChatError] = useState<string | null>(null);
@@ -321,6 +354,12 @@ export function LlmGatewayWorkspace() {
   const handleSendTestChat = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedSession || chatting || !prompt.trim()) return;
+    const { temperature, maxTokens } = parseLlmSmokeTestParams({
+      temperatureText,
+      maxTokensText,
+    });
+    setTemperatureText(String(temperature));
+    setMaxTokensText(String(maxTokens));
     setChatting(true);
     setChatError(null);
     try {
@@ -595,7 +634,7 @@ export function LlmGatewayWorkspace() {
                     type="number"
                     min={2048}
                     max={131072}
-                    step={1024}
+                    step={1}
                     value={config.ctxSize}
                     onChange={(e) =>
                       setConfig((prev) => ({
@@ -1274,9 +1313,14 @@ export function LlmGatewayWorkspace() {
                     type="number"
                     min={0}
                     max={2}
-                    step={0.1}
-                    value={temperature}
-                    onChange={(e) => setTemperature(Number(e.target.value) || 0.7)}
+                    step="any"
+                    value={temperatureText}
+                    onChange={(e) => setTemperatureText(e.target.value)}
+                    onBlur={() =>
+                      setTemperatureText(
+                        String(parseLlmTemperature(temperatureText)),
+                      )
+                    }
                     className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono text-xs"
                   />
                 </div>
@@ -1292,9 +1336,12 @@ export function LlmGatewayWorkspace() {
                     type="number"
                     min={16}
                     max={4096}
-                    step={64}
-                    value={maxTokens}
-                    onChange={(e) => setMaxTokens(Number(e.target.value) || 512)}
+                    step={1}
+                    value={maxTokensText}
+                    onChange={(e) => setMaxTokensText(e.target.value)}
+                    onBlur={() =>
+                      setMaxTokensText(String(parseLlmMaxTokens(maxTokensText)))
+                    }
                     className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono text-xs"
                   />
                 </div>

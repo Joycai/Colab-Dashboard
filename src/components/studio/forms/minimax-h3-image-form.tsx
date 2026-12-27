@@ -543,7 +543,7 @@ export function MiniMaxH3ImageForm({
               </label>
               <input
                 type="number"
-                step={0.5}
+                step="any"
                 min={1}
                 max={15}
                 value={draft.shift}

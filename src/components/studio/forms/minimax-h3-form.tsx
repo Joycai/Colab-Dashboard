@@ -684,7 +684,7 @@ export function MiniMaxH3Form({
                 <input
                   id="minimax-swap-lora-strength"
                   type="number"
-                  step={0.05}
+                  step="any"
                   min={0}
                   max={2}
                   value={draft.characterSwapLoraStrength}
@@ -897,7 +897,7 @@ export function MiniMaxH3Form({
                   type="number"
                   min={256}
                   max={1920}
-                  step={32}
+                  step={1}
                   value={widthText}
                   onChange={(e) => setWidthText(e.target.value)}
                   onBlur={() => commitCustomDimensions()}
@@ -923,7 +923,7 @@ export function MiniMaxH3Form({
                   type="number"
                   min={256}
                   max={1920}
-                  step={32}
+                  step={1}
                   value={heightText}
                   onChange={(e) => setHeightText(e.target.value)}
                   onBlur={() => commitCustomDimensions()}
@@ -1148,7 +1148,7 @@ export function MiniMaxH3Form({
                 <label className="font-medium text-slate-700">CFG 强度</label>
                 <input
                   type="number"
-                  step={0.5}
+                  step="any"
                   min={1}
                   max={12}
                   value={draft.cfg}
