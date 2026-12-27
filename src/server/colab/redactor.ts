@@ -18,18 +18,19 @@ export function redactSensitiveText(input: string): string {
 
   let text = stripAnsi(input);
 
-  // Authorization / Cookie / X-Goog-Colab-Token headers
+  // Authorization / Cookie / X-Goog-Colab-Token / API key headers
   text = text.replace(
-    /\b(Authorization|Cookie|Set-Cookie|X-Goog-Colab-Token)\s*:\s*[^\r\n]+/gi,
+    /\b(Authorization|Cookie|Set-Cookie|X-Goog-Colab-Token|X-Api-Key|Api-Key)\s*:\s*[^\r\n]+/gi,
     '$1: [REDACTED]',
   );
 
   // Bearer tokens
   text = text.replace(/\bBearer\s+[A-Za-z0-9._~+/=-]+/gi, 'Bearer [REDACTED]');
 
-  // Google OAuth access tokens (ya29.*) and refresh tokens (1//*)
+  // Google OAuth access tokens (ya29.*), refresh tokens (1//*), and Gemini API keys (AIza...)
   text = text.replace(/\bya29\.[A-Za-z0-9._-]{8,}/g, '[REDACTED_GOOGLE_TOKEN]');
   text = text.replace(/\b1\/\/[A-Za-z0-9._-]{8,}/g, '[REDACTED_REFRESH_TOKEN]');
+  text = text.replace(/\bAIza[0-9A-Za-z_-]{16,}/g, '[REDACTED_GOOGLE_API_KEY]');
 
   // Hugging Face tokens (hf_...) and generated Colab session API keys (sk-colab-...), preserving public placeholder 'sk-colab-local'
   text = text.replace(/\bhf_[A-Za-z0-9]{10,}/g, '[REDACTED_HF_TOKEN]');
@@ -37,10 +38,15 @@ export function redactSensitiveText(input: string): string {
     /\bsk-colab-(?!local\b)[A-Za-z0-9_-]{8,}/g,
     '[REDACTED_LLM_API_KEY]',
   );
+  // Generic API keys (sk-...), preserving public placeholder 'sk-colab-local'
+  text = text.replace(
+    /\bsk-(?!colab-local\b)[A-Za-z0-9_-]{16,}/g,
+    '[REDACTED_API_KEY]',
+  );
 
   // Query parameters or key=value pairs carrying secrets or auth codes
   text = text.replace(
-    /\b(access_token|refresh_token|id_token|client_secret|oauth_token|token|code)=([^&\s"']+)/gi,
+    /\b(access_token|refresh_token|id_token|client_secret|oauth_token|token|code|key)=([^&\s"']+)/gi,
     '$1=[REDACTED]',
   );
 

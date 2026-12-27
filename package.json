@@ -17,11 +17,14 @@
     "desktop:build": "node scripts/prepare-tauri-sidecar.mjs && tauri build"
   },
   "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "@tauri-apps/plugin-dialog": "^2.9.0",
     "lucide-react": "^0.511.0",
     "next": "^15.3.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "server-only": "^0.0.1",
+    "three": "^0.188.0",
     "zod": "^3.24.0"
   },
   "devDependencies": {
@@ -31,6 +34,7 @@
     "@types/node": "^22.0.0",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
+    "@types/three": "^0.188.0",
     "eslint": "^9.25.0",
     "eslint-config-next": "^15.3.0",
     "tailwindcss": "^4.1.0",

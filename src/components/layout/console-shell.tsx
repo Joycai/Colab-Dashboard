@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { usePathname } from 'next/navigation';
 import { X } from 'lucide-react';
 import { AuthModals } from '@/components/auth/auth-modals';
 import { CliDiagnosticsDrawer } from '@/components/cli/cli-diagnostics-drawer';
@@ -12,6 +13,8 @@ import { Sidebar } from './sidebar';
 import { Topbar } from './topbar';
 
 function ConsoleShellFrame({ children }: { children: React.ReactNode }) {
+  const pathname = usePathname();
+  const isWideLayout = pathname.startsWith('/director');
   const {
     cliStatus,
     cliDrawerOpen,
@@ -44,7 +47,11 @@ function ConsoleShellFrame({ children }: { children: React.ReactNode }) {
       <div className="flex min-h-screen flex-col lg:pl-64">
         <Topbar />
 
-        <main className="mx-auto w-full max-w-6xl flex-1 space-y-6 px-4 py-6 sm:px-6">
+        <main
+          className={`mx-auto w-full flex-1 space-y-6 px-4 py-6 sm:px-6 ${
+            isWideLayout ? 'max-w-[1600px]' : 'max-w-6xl'
+          }`}
+        >
           {children}
         </main>
       </div>

@@ -25,6 +25,10 @@ const PAGE_META: Record<string, { title: string; subtitle: string }> = {
     title: '创作工坊',
     subtitle: '统一多模态生成工作台：视频生成、4K 生图与换人/换装/一致性专项工作台',
   },
+  '/director': {
+    title: '导演工作台',
+    subtitle: '打开本地视频项目，3D 预演布景与机位截帧，联动 MiniMax-H3 与 MCP 生图/视频工作流',
+  },
   '/llm': {
     title: 'LLM API 网关',
     subtitle: '一键部署 Hugging Face GGUF 大模型至 Colab GPU，托管本机 127.0.0.1 OpenAI API 隧道',
@@ -65,13 +69,20 @@ export function Topbar() {
       label: activeCount !== null ? `实例 (${activeCount})` : '实例管理',
     },
     { href: '/studio', label: '创作工坊' },
+    { href: '/director', label: '导演台' },
     { href: '/llm', label: 'LLM API' },
     { href: '/presets', label: `模板 (${presets.length})` },
   ];
 
+  const isWideLayout = pathname.startsWith('/director');
+
   return (
     <header className="sticky top-0 z-20 border-b border-slate-200 bg-white/95 backdrop-blur">
-      <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 py-3 sm:px-6">
+      <div
+        className={`mx-auto flex items-center justify-between gap-3 px-4 py-3 sm:px-6 ${
+          isWideLayout ? 'max-w-[1600px]' : 'max-w-6xl'
+        }`}
+      >
         <div className="min-w-0">
           <div className="flex items-center gap-2">
             <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-slate-900 text-white lg:hidden">
