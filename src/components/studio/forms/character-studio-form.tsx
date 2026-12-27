@@ -898,9 +898,9 @@ export function CharacterStudioForm({
                         <span className="text-[10px] text-slate-500">强度</span>
                         <input
                           type="number"
-                          step={0.05}
-                          min={0.1}
-                          max={1.5}
+                          step="any"
+                          min={0}
+                          max={2}
                           value={strength}
                           onChange={(e) => {
                             const parsed = Number.parseFloat(e.target.value);
@@ -953,9 +953,9 @@ export function CharacterStudioForm({
             <div className="flex items-center gap-1.5">
               <input
                 type="number"
-                step={0.05}
-                min={0.1}
-                max={2.0}
+                step="any"
+                min={0}
+                max={2}
                 value={lora.strength}
                 onChange={(e) => {
                   const parsed = Number.parseFloat(e.target.value);
@@ -1117,7 +1117,7 @@ export function CharacterStudioForm({
                 </label>
                 <input
                   type="number"
-                  step={0.5}
+                  step="any"
                   min={1}
                   max={10}
                   value={draft.cfg}
@@ -1139,7 +1139,7 @@ export function CharacterStudioForm({
               <label className="font-medium text-slate-700">AuraFlow Shift</label>
               <input
                 type="number"
-                step={0.1}
+                step="any"
                 min={1}
                 max={draft.engine === 'qwen-image-edit-2511' ? 10 : 15}
                 value={draft.shift}

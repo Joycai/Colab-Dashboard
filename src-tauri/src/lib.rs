@@ -14,7 +14,6 @@ use std::process::Stdio;
 #[cfg(not(debug_assertions))]
 use std::sync::Arc;
 use std::sync::Mutex;
-#[cfg(not(debug_assertions))]
 use std::thread;
 #[cfg(any(unix, not(debug_assertions)))]
 use std::time::{Duration, Instant};
@@ -191,6 +190,42 @@ fn should_open_externally(url: &Url, allowed_port: u16) -> bool {
     matches!(url.scheme(), "http" | "https") && !is_allowed_internal_url(url, allowed_port)
 }
 
+fn open_url_in_system_browser(app: &tauri::AppHandle, url: &Url) {
+    if !matches!(url.scheme(), "http" | "https") {
+        return;
+    }
+
+    let app = app.clone();
+    let url_str = url.as_str().to_string();
+    thread::spawn(move || {
+        if let Err(err) = app.opener().open_url(&url_str, None::<&str>) {
+            eprintln!("[desktop] opener::open_url failed for {url_str}: {err}");
+            #[cfg(target_os = "macos")]
+            {
+                match Command::new("/usr/bin/open")
+                    .arg(&url_str)
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status()
+                {
+                    Ok(status) if status.success() => {}
+                    Ok(status) => {
+                        eprintln!(
+                            "[desktop] /usr/bin/open fallback exited with {status} for {url_str}"
+                        );
+                    }
+                    Err(fallback_err) => {
+                        eprintln!(
+                            "[desktop] /usr/bin/open fallback failed for {url_str}: {fallback_err}"
+                        );
+                    }
+                }
+            }
+        }
+    });
+}
+
 fn stop_sidecar(app: &tauri::AppHandle) {
     let state = app.state::<SidecarState>();
     let mut guard = match state.0.lock() {
@@ -226,7 +261,11 @@ fn stop_sidecar(app: &tauri::AppHandle) {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let app = tauri::Builder::default()
-        .plugin(tauri_plugin_opener::init())
+        .plugin(
+            tauri_plugin_opener::Builder::new()
+                .open_js_links_on_click(false)
+                .build(),
+        )
         .plugin(tauri_plugin_dialog::init())
         .manage(SidecarState(Mutex::new(None)))
         .setup(|app| {
@@ -257,13 +296,13 @@ pub fn run() {
                         return true;
                     }
                     if should_open_externally(url, server_port) {
-                        let _ = nav_handle.opener().open_url(url.as_str(), None::<&str>);
+                        open_url_in_system_browser(&nav_handle, url);
                     }
                     false
                 })
                 .on_new_window(move |url, _features| {
-                    if should_open_externally(&url, server_port) {
-                        let _ = new_win_handle.opener().open_url(url.as_str(), None::<&str>);
+                    if matches!(url.scheme(), "http" | "https") {
+                        open_url_in_system_browser(&new_win_handle, &url);
                     }
                     NewWindowResponse::Deny
                 })
