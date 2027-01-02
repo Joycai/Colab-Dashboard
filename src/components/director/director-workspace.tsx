@@ -729,8 +729,9 @@ export function DirectorWorkspace() {
               </span>
             </div>
 
-            {centerTab === '3d' && (
+            <div className={centerTab === '3d' ? '' : 'hidden'}>
               <Previs3DStage
+                active={centerTab === '3d'}
                 activeModel={activeModel}
                 cameras={allCameras}
                 loadingModel={Boolean(convertingModelRelPath)}
@@ -739,7 +740,7 @@ export function DirectorWorkspace() {
                 onSaveCustomCamera={(cam) => void handleSaveCustomCamera(cam)}
                 onSnapshot={handleSnapshot}
               />
-            )}
+            </div>
 
             {centerTab === 'flow' && (
               <FlowRelayPanel

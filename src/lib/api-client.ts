@@ -18,11 +18,8 @@ export async function apiRequest<T>(
   input: string,
   init?: RequestInit,
 ): Promise<T> {
-  const isFormData =
-    typeof FormData !== 'undefined' && init?.body instanceof FormData;
-
   const headers = new Headers(init?.headers);
-  if (!isFormData && !headers.has('Content-Type')) {
+  if (typeof init?.body === 'string' && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
   }
 

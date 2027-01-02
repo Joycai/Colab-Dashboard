@@ -2,6 +2,7 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
+import { countActiveInstances } from '@/lib/instance-format';
 import {
   Bot,
   Clapperboard,
@@ -31,11 +32,11 @@ export function Sidebar() {
   } = useConsole();
 
   const isMock = cliStatus?.mode === 'mock';
-  const visibleInstances = instances.filter((i) => i.status !== 'failed');
+  const visibleActiveCount = countActiveInstances(instances);
   const activeCount: number | null =
     authStatus?.status === 'authenticated'
-      ? visibleInstances.length > 0
-        ? visibleInstances.length
+      ? visibleActiveCount > 0
+        ? visibleActiveCount
         : (usage?.activeAssignments ?? 0)
       : null;
 

@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Check, Copy, ExternalLink, RefreshCw, Server, X } from 'lucide-react';
 import { ApiClientError, apiRequest } from '@/lib/api-client';
 import type { ColabInstance, InstanceDetail } from '@/lib/schemas/instance';
-import { formatHardwareLabel } from './launch-instance-modal';
+import { formatHardwareLabel } from '@/lib/instance-format';
 
 interface InstanceDetailModalProps {
   instance: ColabInstance | null;

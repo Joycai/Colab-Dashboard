@@ -18,7 +18,7 @@ import {
   Video,
 } from 'lucide-react';
 import { useConsole } from '@/components/console-provider';
-import { formatHardwareLabel } from '@/components/instances/launch-instance-modal';
+import { formatHardwareLabel } from '@/lib/instance-format';
 import {
   type PresetEditorState,
   PresetEditorModal,

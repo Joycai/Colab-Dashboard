@@ -201,17 +201,13 @@ export function FlowRelayPanel({
       form.append('file', file);
       form.append('projectId', project.summary.id);
       if (activeShotId) form.append('shotId', activeShotId);
-      const res = await fetch('/api/director/flow/downloads', {
+      const uploaded = await apiRequest<ProjectMediaFile>('/api/director/flow/downloads', {
         method: 'POST',
         body: form,
       });
-      const json = (await res.json()) as { ok: boolean; data?: ProjectMediaFile; error?: { message: string } };
-      if (!res.ok || !json.ok || !json.data) {
-        throw new Error(json.error?.message ?? '上传片段失败');
-      }
       await onProjectMutated();
-      setSelectedVideoRel(json.data.relPath);
-      notify({ type: 'success', message: `已导入 Flow 片段：${json.data.name}` });
+      setSelectedVideoRel(uploaded.relPath);
+      notify({ type: 'success', message: `已导入 Flow 片段：${uploaded.name}` });
     } catch (err) {
       notify({
         type: 'error',

@@ -14,7 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import { useConsole } from '@/components/console-provider';
-import { formatHardwareLabel } from '@/components/instances/launch-instance-modal';
+import { formatHardwareLabel } from '@/lib/instance-format';
 import { ApiClientError, apiRequest } from '@/lib/api-client';
 import { sessionNameSchema } from '@/lib/schemas/common';
 import type { ColabInstance } from '@/lib/schemas/instance';

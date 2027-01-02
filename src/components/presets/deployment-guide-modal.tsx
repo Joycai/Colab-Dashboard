@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { useConsole } from '@/components/console-provider';
 import { ApiClientError, apiRequest } from '@/lib/api-client';
+import { triggerTextDownload } from '@/lib/download';
 import {
   MINIMAX_H3_COMMUNITY_REFS,
   MINIMAX_H3_GPU_PROFILES,
@@ -39,22 +40,6 @@ import {
 import type { InstancePreset } from '@/lib/schemas/preset';
 
 type OutputTab = 'cli' | 'python' | 'notebook';
-
-function triggerTextDownload(
-  filename: string,
-  content: string,
-  mimeType: string,
-) {
-  const blob = new Blob([content], { type: mimeType });
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement('a');
-  anchor.href = url;
-  anchor.download = filename;
-  document.body.appendChild(anchor);
-  anchor.click();
-  anchor.remove();
-  URL.revokeObjectURL(url);
-}
 
 export function DeploymentGuideModal() {
   const {
