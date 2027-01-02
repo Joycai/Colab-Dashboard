@@ -31,7 +31,7 @@ import {
 import {
   isSessionDriveMounted,
   markSessionDriveMounted,
-} from '@/server/studio/drive-mount-manager';
+} from '@/server/runtime/drive-mount-manager';
 import {
   closeLlmTunnel,
   ensureLlmTunnel,

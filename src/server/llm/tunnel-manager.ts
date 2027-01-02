@@ -1,22 +1,24 @@
 import 'server-only';
-import { type ChildProcess, spawn } from 'node:child_process';
-import net from 'node:net';
+import { type ChildProcess } from 'node:child_process';
 import { SESSION_NAME_REGEX } from '@/lib/schemas/common';
 import type { LlmTunnelStatus } from '@/lib/schemas/llm';
 import { ColabAdapterError } from '@/server/colab/errors';
-import { locateColabBinary, locateSshBinary } from '@/server/colab/locator';
 import { redactSensitiveText } from '@/server/colab/redactor';
 import { getServerEnv } from '@/server/config/env';
-import { readSettings } from '@/server/config/settings-store';
 import { assertLoopbackHttpUrl } from '@/server/http/url-guard';
 import {
   registerProcessCleanup,
   terminateChildProcess,
 } from '@/server/process/cleanup';
 import {
-  buildSafeColabProxyCommand,
-  findColabSshPublicKey,
-} from '@/server/studio/tunnel-manager';
+  allocateLoopbackPort,
+  isTcpPortOpen,
+} from '@/server/runtime/loopback';
+import { registerDomainTunnelCloser } from '@/server/runtime/session-deployment-coordinator';
+import {
+  resolveColabSshPreflight,
+  spawnColabSshForward,
+} from '@/server/runtime/ssh-tunnel';
 
 interface ManagedLlmTunnel {
   sessionName: string;
@@ -59,56 +61,11 @@ function getLlmTunnelStore(): LlmTunnelGlobalStore {
       generations: new Map(),
     };
     registerProcessCleanup('llm-tunnels', closeAllLlmTunnels);
+    registerDomainTunnelCloser('llm', (sessionName) => {
+      closeLlmTunnel(sessionName);
+    });
   }
   return globalForLlmTunnels.__colabDashboardLlmTunnels;
-}
-
-async function isTcpPortOpen(port: number, timeoutMs = 800): Promise<boolean> {
-  return new Promise<boolean>((resolve) => {
-    const socket = net.createConnection({ host: '127.0.0.1', port });
-    const done = (ok: boolean) => {
-      socket.removeAllListeners();
-      socket.destroy();
-      resolve(ok);
-    };
-    socket.setTimeout(timeoutMs);
-    socket.once('connect', () => done(true));
-    socket.once('timeout', () => done(false));
-    socket.once('error', () => done(false));
-  });
-}
-
-async function tryBindLoopbackPort(port: number): Promise<number | null> {
-  return new Promise<number | null>((resolve) => {
-    const server = net.createServer();
-    server.unref();
-    server.on('error', () => resolve(null));
-    server.listen(port, '127.0.0.1', () => {
-      const addr = server.address();
-      if (!addr || typeof addr === 'string') {
-        server.close(() => resolve(null));
-        return;
-      }
-      const boundPort = addr.port;
-      server.close((err) => {
-        resolve(err ? null : boundPort);
-      });
-    });
-  });
-}
-
-async function allocatePreferredOrEphemeralPort(
-  preferredPort: number,
-): Promise<{ port: number; portFallback: boolean }> {
-  const preferred = await tryBindLoopbackPort(preferredPort);
-  if (preferred !== null) {
-    return { port: preferred, portFallback: false };
-  }
-  const fallback = await tryBindLoopbackPort(0);
-  if (fallback === null) {
-    throw new ColabAdapterError('CLI_EXEC_ERROR', '无法分配本地回环转发端口');
-  }
-  return { port: fallback, portFallback: true };
 }
 
 export async function probeLlmServer(
@@ -313,37 +270,12 @@ export async function ensureLlmTunnel(options: {
       store.tunnels.delete(sessionName);
     }
 
-    const sshPubKey = await findColabSshPublicKey();
-    if (!sshPubKey) {
-      throw new ColabAdapterError(
-        'CLI_EXEC_ERROR',
-        '未找到 SSH 公钥，无法建立到 Colab 的 LLM API 隧道',
-        {
-          details:
-            '请在终端执行 ssh-keygen -t ed25519 -N "" -f ~/.ssh/id_ed25519 生成密钥后重试（colab ssh 需读取 ~/.ssh/id_ed25519.pub 或 id_ecdsa.pub）',
-        },
-      );
-    }
-
-    const settings = await readSettings();
-    const located = await locateColabBinary({
-      customCliPath: settings.customCliPath,
-      envCliPath: envCfg.colabCliPath,
-    });
-
-    if (!located.found || !located.binaryPath) {
-      throw new ColabAdapterError(
-        'CLI_NOT_FOUND',
-        located.error ?? '未找到可用的 colab CLI 可执行文件',
-      );
-    }
-
-    const proxyCommand = buildSafeColabProxyCommand(
-      located.binaryPath,
+    const { sshBinary, proxyCommand } = await resolveColabSshPreflight(
       sessionName,
+      '未找到 SSH 公钥，无法建立到 Colab 的 LLM API 隧道',
     );
     const { port: localPort, portFallback } =
-      await allocatePreferredOrEphemeralPort(preferredLocalPort);
+      await allocateLoopbackPort(preferredLocalPort);
     const localUrl = `http://127.0.0.1:${localPort}`;
 
     if ((store.generations.get(sessionName) ?? 0) !== startGen) {
@@ -353,44 +285,13 @@ export async function ensureLlmTunnel(options: {
       );
     }
 
-    const sshBinary = await locateSshBinary();
-    if ((store.generations.get(sessionName) ?? 0) !== startGen) {
-      throw new ColabAdapterError(
-        'CLI_EXEC_ERROR',
-        'LLM API SSH 隧道在建立过程中已被关闭',
-      );
-    }
     let stderrTail = '';
-    const child = spawn(
+    const child = spawnColabSshForward({
       sshBinary,
-      [
-        '-N',
-        '-T',
-        '-L',
-        `127.0.0.1:${localPort}:127.0.0.1:${remotePort}`,
-        '-o',
-        `ProxyCommand=${proxyCommand}`,
-        '-o',
-        'ExitOnForwardFailure=yes',
-        '-o',
-        'ServerAliveInterval=30',
-        '-o',
-        'ServerAliveCountMax=3',
-        '-o',
-        'StrictHostKeyChecking=no',
-        '-o',
-        'UserKnownHostsFile=/dev/null',
-        'root@colab',
-      ],
-      {
-        shell: false,
-        stdio: ['ignore', 'ignore', 'pipe'],
-        env: {
-          ...process.env,
-          NO_COLOR: '1',
-        },
-      },
-    );
+      proxyCommand,
+      localPort,
+      remotePort,
+    });
 
     const entry: ManagedLlmTunnel = {
       sessionName,

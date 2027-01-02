@@ -273,6 +273,8 @@ export function extractComfyOutputFiles(
   return results;
 }
 
+const MAX_COMFY_OUTPUT_BYTES = 250 * 1024 * 1024; // 250 MiB
+
 export async function downloadComfyOutputFile(
   baseUrl: string,
   ref: { filename: string; subfolder: string; type: string },
@@ -296,8 +298,47 @@ export async function downloadComfyOutputFile(
     );
   }
 
-  const arrayBuf = await resp.arrayBuffer();
-  return Buffer.from(arrayBuf);
+  const contentLength = Number.parseInt(
+    resp.headers.get('content-length') ?? '',
+    10,
+  );
+  if (Number.isFinite(contentLength) && contentLength > MAX_COMFY_OUTPUT_BYTES) {
+    await resp.body?.cancel().catch(() => undefined);
+    throw new ColabAdapterError(
+      'CLI_EXEC_ERROR',
+      'ComfyUI 输出产物超过大小上限（250 MB）',
+    );
+  }
+
+  if (!resp.body) {
+    const arrayBuf = await resp.arrayBuffer();
+    if (arrayBuf.byteLength > MAX_COMFY_OUTPUT_BYTES) {
+      throw new ColabAdapterError(
+        'CLI_EXEC_ERROR',
+        'ComfyUI 输出产物超过大小上限（250 MB）',
+      );
+    }
+    return Buffer.from(arrayBuf);
+  }
+
+  const reader = resp.body.getReader();
+  const chunks: Buffer[] = [];
+  let totalBytes = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (!value) continue;
+    totalBytes += value.byteLength;
+    if (totalBytes > MAX_COMFY_OUTPUT_BYTES) {
+      await reader.cancel().catch(() => undefined);
+      throw new ColabAdapterError(
+        'CLI_EXEC_ERROR',
+        'ComfyUI 输出产物超过大小上限（250 MB）',
+      );
+    }
+    chunks.push(Buffer.from(value));
+  }
+  return Buffer.concat(chunks, totalBytes);
 }
 
 export async function interruptComfyExecution(baseUrl: string): Promise<void> {

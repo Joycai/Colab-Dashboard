@@ -49,7 +49,7 @@ import {
   cleanupDriveMountForSession,
   isSessionDriveMounted,
   markSessionDriveMounted,
-} from './drive-mount-manager';
+} from '@/server/runtime/drive-mount-manager';
 import {
   closeStudioTunnel,
   ensureStudioTunnel,

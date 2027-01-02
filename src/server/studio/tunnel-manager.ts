@@ -1,21 +1,33 @@
 import 'server-only';
-import { type ChildProcess, spawn } from 'node:child_process';
-import fs from 'node:fs/promises';
-import net from 'node:net';
-import os from 'node:os';
-import path from 'node:path';
+import { type ChildProcess } from 'node:child_process';
 import { SESSION_NAME_REGEX } from '@/lib/schemas/common';
 import type { StudioTunnelStatus } from '@/lib/schemas/studio';
 import { ColabAdapterError } from '@/server/colab/errors';
-import { locateColabBinary, locateSshBinary } from '@/server/colab/locator';
 import { redactSensitiveText } from '@/server/colab/redactor';
 import { getServerEnv } from '@/server/config/env';
-import { readSettings } from '@/server/config/settings-store';
 import { assertLoopbackHttpUrl } from '@/server/http/url-guard';
 import {
   registerProcessCleanup,
   terminateChildProcess,
 } from '@/server/process/cleanup';
+import {
+  allocateLoopbackPort,
+  isTcpPortOpen,
+} from '@/server/runtime/loopback';
+import { registerDomainTunnelCloser } from '@/server/runtime/session-deployment-coordinator';
+import {
+  buildSafeColabProxyCommand,
+  findColabSshPublicKey,
+  resolveColabSshPreflight,
+  shellEscapeSingleQuote,
+  spawnColabSshForward,
+} from '@/server/runtime/ssh-tunnel';
+
+export {
+  buildSafeColabProxyCommand,
+  findColabSshPublicKey,
+  shellEscapeSingleQuote,
+};
 
 interface ManagedTunnel {
   sessionName: string;
@@ -47,85 +59,11 @@ function getTunnelStore(): TunnelGlobalStore {
       generations: new Map(),
     };
     registerProcessCleanup('studio-tunnels', closeAllStudioTunnels);
+    registerDomainTunnelCloser('studio', (sessionName) => {
+      closeStudioTunnel(sessionName);
+    });
   }
   return globalForTunnels.__colabDashboardStudioTunnels;
-}
-
-export function shellEscapeSingleQuote(value: string): string {
-  if (/[\0\r\n]/.test(value)) {
-    throw new ColabAdapterError(
-      'INVALID_INPUT',
-      '路径包含非法控制字符，拒绝用于 SSH ProxyCommand',
-    );
-  }
-  return `'${value.replace(/'/g, "'\\''")}'`;
-}
-
-export function buildSafeColabProxyCommand(
-  binaryPath: string,
-  sessionName: string,
-): string {
-  if (!SESSION_NAME_REGEX.test(sessionName)) {
-    throw new ColabAdapterError('INVALID_INPUT', '非法的实例会话名称');
-  }
-  return `${shellEscapeSingleQuote(binaryPath)} ssh --proxy-mode -s ${sessionName}`;
-}
-
-export async function findColabSshPublicKey(
-  homeDir = os.homedir(),
-): Promise<string | null> {
-  const candidates = [
-    path.join(homeDir, '.ssh', 'id_ed25519.pub'),
-    path.join(homeDir, '.ssh', 'id_ecdsa.pub'),
-  ];
-  for (const candidate of candidates) {
-    try {
-      await fs.access(candidate);
-      return candidate;
-    } catch {
-      // try next default key
-    }
-  }
-  return null;
-}
-
-async function allocateLoopbackPort(): Promise<number> {
-  return new Promise<number>((resolve, reject) => {
-    const server = net.createServer();
-    server.unref();
-    server.on('error', reject);
-    server.listen(0, '127.0.0.1', () => {
-      const addr = server.address();
-      if (!addr || typeof addr === 'string') {
-        server.close();
-        reject(new Error('无法分配本地回环端口'));
-        return;
-      }
-      const { port } = addr;
-      server.close((err) => {
-        if (err) {
-          reject(err);
-          return;
-        }
-        resolve(port);
-      });
-    });
-  });
-}
-
-async function isTcpPortOpen(port: number, timeoutMs = 800): Promise<boolean> {
-  return new Promise<boolean>((resolve) => {
-    const socket = net.createConnection({ host: '127.0.0.1', port });
-    const done = (ok: boolean) => {
-      socket.removeAllListeners();
-      socket.destroy();
-      resolve(ok);
-    };
-    socket.setTimeout(timeoutMs);
-    socket.once('connect', () => done(true));
-    socket.once('timeout', () => done(false));
-    socket.once('error', () => done(false));
-  });
 }
 
 export async function probeComfyHttp(
@@ -246,77 +184,24 @@ export async function ensureStudioTunnel(
       store.tunnels.delete(sessionName);
     }
 
-    const sshPubKey = await findColabSshPublicKey();
-    if (!sshPubKey) {
-      throw new ColabAdapterError(
-        'CLI_EXEC_ERROR',
-        '未找到 SSH 公钥，无法建立到 Colab 的隧道',
-        {
-          details:
-            '请在终端执行 ssh-keygen -t ed25519 -N "" -f ~/.ssh/id_ed25519 生成密钥后重试（colab ssh 需读取 ~/.ssh/id_ed25519.pub 或 id_ecdsa.pub）',
-        },
-      );
-    }
-
-    const settings = await readSettings();
-    const located = await locateColabBinary({
-      customCliPath: settings.customCliPath,
-      envCliPath: envCfg.colabCliPath,
-    });
-
-    if (!located.found || !located.binaryPath) {
-      throw new ColabAdapterError(
-        'CLI_NOT_FOUND',
-        located.error ?? '未找到可用的 colab CLI 可执行文件',
-      );
-    }
-
-    const proxyCommand = buildSafeColabProxyCommand(
-      located.binaryPath,
+    const { sshBinary, proxyCommand } = await resolveColabSshPreflight(
       sessionName,
+      '未找到 SSH 公钥，无法建立到 Colab 的隧道',
     );
-    const localPort = await allocateLoopbackPort();
+    const { port: localPort } = await allocateLoopbackPort();
     const localUrl = `http://127.0.0.1:${localPort}`;
 
     if ((store.generations.get(sessionName) ?? 0) !== startGen) {
       throw new ColabAdapterError('CLI_EXEC_ERROR', 'SSH 隧道在建立过程中已被关闭');
     }
 
-    const sshBinary = await locateSshBinary();
-    if ((store.generations.get(sessionName) ?? 0) !== startGen) {
-      throw new ColabAdapterError('CLI_EXEC_ERROR', 'SSH 隧道在建立过程中已被关闭');
-    }
     let stderrTail = '';
-    const child = spawn(
+    const child = spawnColabSshForward({
       sshBinary,
-      [
-        '-N',
-        '-T',
-        '-L',
-        `127.0.0.1:${localPort}:127.0.0.1:8188`,
-        '-o',
-        `ProxyCommand=${proxyCommand}`,
-        '-o',
-        'ExitOnForwardFailure=yes',
-        '-o',
-        'ServerAliveInterval=30',
-        '-o',
-        'ServerAliveCountMax=3',
-        '-o',
-        'StrictHostKeyChecking=no',
-        '-o',
-        'UserKnownHostsFile=/dev/null',
-        'root@colab',
-      ],
-      {
-        shell: false,
-        stdio: ['ignore', 'ignore', 'pipe'],
-        env: {
-          ...process.env,
-          NO_COLOR: '1',
-        },
-      },
-    );
+      proxyCommand,
+      localPort,
+      remotePort: 8188,
+    });
 
     const entry: ManagedTunnel = {
       sessionName,

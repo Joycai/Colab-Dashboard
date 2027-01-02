@@ -17,6 +17,9 @@ import { ColabAdapterError } from './errors';
 import { buildColabNewArgs } from './creation-manager';
 import { runColabCommand } from './exec';
 import { locateColabBinary } from './locator';
+import type { ColabCliAdapter } from './types';
+
+export type { ColabCliAdapter };
 import {
   cancelLoginSession,
   startLoginSession,
@@ -37,24 +40,6 @@ import {
   registerAdoptedSessionEntry,
   removeSessionEntry,
 } from './session-store';
-
-export interface ColabCliAdapter {
-  getCliStatus(): Promise<CliStatusResult>;
-  getAuthStatus(): Promise<AuthStatusResult>;
-  startLogin(): Promise<AuthLoginResponse>;
-  submitLoginCode(loginId: string, code: string): Promise<AuthLoginResponse>;
-  cancelLogin(loginId?: string): Promise<AuthLoginResponse>;
-  logout(): Promise<{ message: string }>;
-  authSessionGcp(sessionName?: string): Promise<AuthGcpResponse>;
-  getUsage(): Promise<ComputeUsageResult>;
-  openBilling(): Promise<BillingResponse>;
-  listInstances(): Promise<ColabInstance[]>;
-  getInstanceStatus(sessionName?: string): Promise<ColabInstance | null>;
-  getInstanceUrl(sessionName: string): Promise<string | null>;
-  createInstance(input: CreateInstanceInput): Promise<ColabInstance>;
-  adoptInstance(input: AdoptInstanceInput): Promise<ColabInstance>;
-  stopInstance(sessionName?: string): Promise<void>;
-}
 
 const INSTALL_COMMANDS = {
   uv: 'uv tool install google-colab-cli',
@@ -364,10 +349,17 @@ export class RealColabCliAdapter implements ColabCliAdapter {
 
   async listInstances(): Promise<ColabInstance[]> {
     const { binaryPath } = await this.resolveReadyBinary();
-    const [sessionsRes, statusRes] = await Promise.all([
+    const [sessionsSettled, statusSettled] = await Promise.allSettled([
       runColabCommand(binaryPath, ['sessions']),
       runColabCommand(binaryPath, ['status']),
     ]);
+
+    if (sessionsSettled.status === 'rejected') {
+      throw sessionsSettled.reason;
+    }
+    const sessionsRes = sessionsSettled.value;
+    const statusRes =
+      statusSettled.status === 'fulfilled' ? statusSettled.value : null;
 
     const combined = `${sessionsRes.stderr}\n${sessionsRes.stdout}`;
     if (sessionsRes.exitCode !== 0) {
@@ -394,7 +386,9 @@ export class RealColabCliAdapter implements ColabCliAdapter {
     }
     const fromSessions = parsedSessions.instances;
     const fromStatus =
-      statusRes.exitCode === 0 ? parseSessionLines(statusRes.stdout) : [];
+      statusRes && statusRes.exitCode === 0
+        ? parseSessionLines(statusRes.stdout)
+        : [];
 
     const byEndpoint = new Map(
       fromStatus.map((item) => [item.endpoint, item]),

@@ -15,6 +15,7 @@ import {
 } from '@/lib/schemas/director';
 import { enqueueFileTask, writeJsonAtomic } from '@/server/fs/atomic-json-store';
 import { getDirectorDataDir } from './project-store';
+import { maskSecretValue } from './shared/secret-mask';
 
 const mcpStoreFileSchema = z.object({
   schemaVersion: z.literal(1).default(1),
@@ -30,12 +31,6 @@ function enqueueMcpTask<T>(
   task: () => Promise<T>,
 ): Promise<T> {
   return enqueueFileTask(getMcpStorePath(dataDir), task);
-}
-
-function maskSecretValue(value: string): string {
-  if (!value) return '';
-  if (value.length <= 6) return '••••••';
-  return `${value.slice(0, 3)}••••${value.slice(-2)}`;
 }
 
 function toMaskedKeyValues(record: Record<string, string>): MaskedKeyValue[] {
