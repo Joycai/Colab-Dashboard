@@ -1,14 +1,23 @@
 'use client';
 
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  createContext,
-  useCallback,
-  useContext,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from 'react';
+  ConsoleActionsContext,
+  ConsoleDataContext,
+  ConsoleUiContext,
+  useConsoleActions,
+  useConsoleData,
+  useConsoleUi,
+} from '@/components/console/contexts';
+import type {
+  ConsoleActionsContextValue,
+  ConsoleContextValue,
+  ConsoleDataContextValue,
+  ConsoleNotice,
+  ConsoleUiContextValue,
+  DeploymentGuideTarget,
+  LaunchPresetOverride,
+} from '@/components/console/types';
 import { ApiClientError, apiRequest } from '@/lib/api-client';
 import { formatHardwareLabel } from '@/lib/instance-format';
 import type { AuthStatusResult } from '@/lib/schemas/auth';
@@ -17,82 +26,17 @@ import type { ColabInstance } from '@/lib/schemas/instance';
 import type { InstancePreset } from '@/lib/schemas/preset';
 import type { BillingResponse, ComputeUsageResult } from '@/lib/schemas/usage';
 
-export interface ConsoleNotice {
-  type: 'success' | 'error';
-  message: string;
-}
+export type {
+  ConsoleActionsContextValue,
+  ConsoleContextValue,
+  ConsoleDataContextValue,
+  ConsoleNotice,
+  ConsoleUiContextValue,
+  DeploymentGuideTarget,
+  LaunchPresetOverride,
+};
 
-export interface LaunchPresetOverride {
-  gpuModel?: string;
-  highMem?: boolean;
-}
-
-export interface DeploymentGuideTarget {
-  preset: InstancePreset;
-  sessionName?: string;
-  gpuModel?: string;
-  highMem?: boolean;
-}
-
-interface ConsoleContextValue {
-  cliStatus: CliStatusResult | null;
-  authStatus: AuthStatusResult | null;
-  usage: ComputeUsageResult | null;
-  usageError: { code: string; message: string } | null;
-  instances: ColabInstance[];
-  instancesError: { code: string; message: string } | null;
-  presets: InstancePreset[];
-  isRefreshing: boolean;
-  usageLoading: boolean;
-  instancesLoading: boolean;
-  presetsLoading: boolean;
-  billingLoading: boolean;
-  billingUrl: string | null;
-  notice: ConsoleNotice | null;
-  cliDrawerOpen: boolean;
-  loginModalOpen: boolean;
-  logoutModalOpen: boolean;
-  launchModalOpen: boolean;
-  launchPreset: InstancePreset | null;
-  launchOverride: LaunchPresetOverride | null;
-  deploymentGuideTarget: DeploymentGuideTarget | null;
-  stopModalInstance: ColabInstance | null;
-  refreshAll: () => Promise<void>;
-  refreshUsage: () => Promise<void>;
-  refreshInstances: (options?: { silent?: boolean }) => Promise<void>;
-  refreshPresets: () => Promise<void>;
-  afterInstanceMutation: () => Promise<void>;
-  registerAsyncCreation: (
-    instance: ColabInstance,
-    guideTarget?: DeploymentGuideTarget | null,
-  ) => void;
-  cancelInstanceCreation: (sessionName: string) => Promise<void>;
-  retryInstanceCreation: (
-    failedInstance: ColabInstance,
-    options?: { disableHighMem?: boolean },
-  ) => Promise<void>;
-  openBilling: () => Promise<void>;
-  notify: (notice: ConsoleNotice) => void;
-  clearNotice: () => void;
-  openCliDrawer: () => void;
-  closeCliDrawer: () => void;
-  openLoginModal: () => void;
-  closeLoginModal: () => void;
-  openLogoutModal: () => void;
-  closeLogoutModal: () => void;
-  openLaunchModal: (
-    preset?: InstancePreset | null,
-    override?: LaunchPresetOverride | null,
-  ) => void;
-  closeLaunchModal: () => void;
-  openDeploymentGuide: (target: DeploymentGuideTarget) => void;
-  closeDeploymentGuide: () => void;
-  openStopModal: (instance: ColabInstance) => void;
-  closeStopModal: () => void;
-  handleCliStatusUpdated: (next: CliStatusResult) => Promise<void>;
-}
-
-const ConsoleContext = createContext<ConsoleContextValue | null>(null);
+export { useConsoleActions, useConsoleData, useConsoleUi };
 
 export function ConsoleProvider({ children }: { children: React.ReactNode }) {
   const [cliStatus, setCliStatus] = useState<CliStatusResult | null>(null);
@@ -108,6 +52,10 @@ export function ConsoleProvider({ children }: { children: React.ReactNode }) {
     message: string;
   } | null>(null);
   const [presets, setPresets] = useState<InstancePreset[]>([]);
+  const presetsRef = useRef<InstancePreset[]>([]);
+  useEffect(() => {
+    presetsRef.current = presets;
+  }, [presets]);
 
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [usageLoading, setUsageLoading] = useState(false);
@@ -132,6 +80,7 @@ export function ConsoleProvider({ children }: { children: React.ReactNode }) {
   const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const prevProvisioningRef = useRef<Set<string>>(new Set());
   const pendingGuidesRef = useRef<Map<string, DeploymentGuideTarget>>(new Map());
+  const instancesSeqRef = useRef(0);
 
   const clearNotice = useCallback(() => {
     if (noticeTimerRef.current) {
@@ -188,7 +137,6 @@ export function ConsoleProvider({ children }: { children: React.ReactNode }) {
     setDeploymentGuideTarget(target);
   }, []);
 
-  const instancesSeqRef = useRef(0);
   const refreshInstances = useCallback(
     async (options?: { silent?: boolean }) => {
       const seq = ++instancesSeqRef.current;
@@ -326,7 +274,8 @@ export function ConsoleProvider({ children }: { children: React.ReactNode }) {
         ? false
         : failedInstance.highMem;
       const matchedPreset = failedInstance.presetId
-        ? presets.find((p) => p.id === failedInstance.presetId) ?? null
+        ? presetsRef.current.find((p) => p.id === failedInstance.presetId) ??
+          null
         : null;
 
       const payload = matchedPreset
@@ -356,18 +305,17 @@ export function ConsoleProvider({ children }: { children: React.ReactNode }) {
         body: JSON.stringify(payload),
       });
 
-      const guideTarget =
-        matchedPreset?.deployment
-          ? {
-              preset: matchedPreset,
-              sessionName: created.sessionName,
-              gpuModel:
-                created.acceleratorModel ??
-                failedInstance.acceleratorModel ??
-                undefined,
-              highMem: created.highMem,
-            }
-          : null;
+      const guideTarget = matchedPreset?.deployment
+        ? {
+            preset: matchedPreset,
+            sessionName: created.sessionName,
+            gpuModel:
+              created.acceleratorModel ??
+              failedInstance.acceleratorModel ??
+              undefined,
+            highMem: created.highMem,
+          }
+        : null;
 
       registerAsyncCreation(created, guideTarget);
       notify({
@@ -375,7 +323,7 @@ export function ConsoleProvider({ children }: { children: React.ReactNode }) {
         message: `已重新提交实例 '${created.sessionName}' 的后台创建任务${options?.disableHighMem ? '（已关闭 High-RAM）' : ''}。`,
       });
     },
-    [notify, presets, registerAsyncCreation],
+    [notify, registerAsyncCreation],
   );
 
   const refreshPresets = useCallback(async () => {
@@ -519,30 +467,8 @@ export function ConsoleProvider({ children }: { children: React.ReactNode }) {
   const openLogoutModal = useCallback(() => setLogoutModalOpen(true), []);
   const closeLogoutModal = useCallback(() => setLogoutModalOpen(false), []);
 
-  const value = useMemo<ConsoleContextValue>(
+  const actionsValue = useMemo<ConsoleActionsContextValue>(
     () => ({
-      cliStatus,
-      authStatus,
-      usage,
-      usageError,
-      instances,
-      instancesError,
-      presets,
-      isRefreshing,
-      usageLoading,
-      instancesLoading,
-      presetsLoading,
-      billingLoading,
-      billingUrl,
-      notice,
-      cliDrawerOpen,
-      loginModalOpen,
-      logoutModalOpen,
-      launchModalOpen,
-      launchPreset,
-      launchOverride,
-      deploymentGuideTarget,
-      stopModalInstance,
       refreshAll,
       refreshUsage,
       refreshInstances,
@@ -569,28 +495,6 @@ export function ConsoleProvider({ children }: { children: React.ReactNode }) {
       handleCliStatusUpdated,
     }),
     [
-      cliStatus,
-      authStatus,
-      usage,
-      usageError,
-      instances,
-      instancesError,
-      presets,
-      isRefreshing,
-      usageLoading,
-      instancesLoading,
-      presetsLoading,
-      billingLoading,
-      billingUrl,
-      notice,
-      cliDrawerOpen,
-      loginModalOpen,
-      logoutModalOpen,
-      launchModalOpen,
-      launchPreset,
-      launchOverride,
-      deploymentGuideTarget,
-      stopModalInstance,
       refreshAll,
       refreshUsage,
       refreshInstances,
@@ -618,15 +522,78 @@ export function ConsoleProvider({ children }: { children: React.ReactNode }) {
     ],
   );
 
+  const dataValue = useMemo<ConsoleDataContextValue>(
+    () => ({
+      cliStatus,
+      authStatus,
+      usage,
+      usageError,
+      instances,
+      instancesError,
+      presets,
+      isRefreshing,
+      usageLoading,
+      instancesLoading,
+      presetsLoading,
+      billingLoading,
+      billingUrl,
+    }),
+    [
+      cliStatus,
+      authStatus,
+      usage,
+      usageError,
+      instances,
+      instancesError,
+      presets,
+      isRefreshing,
+      usageLoading,
+      instancesLoading,
+      presetsLoading,
+      billingLoading,
+      billingUrl,
+    ],
+  );
+
+  const uiValue = useMemo<ConsoleUiContextValue>(
+    () => ({
+      notice,
+      cliDrawerOpen,
+      loginModalOpen,
+      logoutModalOpen,
+      launchModalOpen,
+      launchPreset,
+      launchOverride,
+      deploymentGuideTarget,
+      stopModalInstance,
+    }),
+    [
+      notice,
+      cliDrawerOpen,
+      loginModalOpen,
+      logoutModalOpen,
+      launchModalOpen,
+      launchPreset,
+      launchOverride,
+      deploymentGuideTarget,
+      stopModalInstance,
+    ],
+  );
+
   return (
-    <ConsoleContext.Provider value={value}>{children}</ConsoleContext.Provider>
+    <ConsoleActionsContext.Provider value={actionsValue}>
+      <ConsoleDataContext.Provider value={dataValue}>
+        <ConsoleUiContext.Provider value={uiValue}>
+          {children}
+        </ConsoleUiContext.Provider>
+      </ConsoleDataContext.Provider>
+    </ConsoleActionsContext.Provider>
   );
 }
 
 export function useConsole(): ConsoleContextValue {
-  const ctx = useContext(ConsoleContext);
-  if (!ctx) {
-    throw new Error('useConsole must be used inside ConsoleProvider');
-  }
-  return ctx;
+  const data = useConsoleData();
+  const ui = useConsoleUi();
+  const actions = useConsoleActions();
+  return useMemo(() => ({ ...data, ...ui, ...actions }), [data, ui, actions]);
 }

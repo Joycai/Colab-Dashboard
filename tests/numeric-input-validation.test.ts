@@ -50,18 +50,23 @@ describe('LLM smoke test parameter parsing', () => {
 
 describe('HTML5 number input stepMismatch regression guards', () => {
   it('does not regress LLM smoke test or ctxSize step attributes', () => {
-    const llmWorkspace = fs.readFileSync(
-      path.join(repoRoot, 'src/components/llm/llm-gateway-workspace.tsx'),
+    const llmSmokeChat = fs.readFileSync(
+      path.join(repoRoot, 'src/components/llm/llm-smoke-chat-card.tsx'),
       'utf8',
     );
-    expect(llmWorkspace).not.toMatch(/id="llm-chat-max-tokens"[\s\S]{0,160}step=\{64\}/);
-    expect(llmWorkspace).toMatch(/id="llm-chat-max-tokens"[\s\S]{0,160}step=\{1\}/);
-    expect(llmWorkspace).toMatch(/id="llm-chat-temp"[\s\S]{0,160}step="any"/);
-    expect(llmWorkspace).not.toMatch(/id="llm-ctx-size"[\s\S]{0,160}step=\{1024\}/);
-    expect(llmWorkspace).toMatch(/id="llm-ctx-size"[\s\S]{0,160}step=\{1\}/);
+    expect(llmSmokeChat).not.toMatch(/id="llm-chat-max-tokens"[\s\S]{0,160}step=\{64\}/);
+    expect(llmSmokeChat).toMatch(/id="llm-chat-max-tokens"[\s\S]{0,160}step=\{1\}/);
+    expect(llmSmokeChat).toMatch(/id="llm-chat-temp"[\s\S]{0,160}step="any"/);
+
+    const llmModelConfig = fs.readFileSync(
+      path.join(repoRoot, 'src/components/llm/llm-model-config-card.tsx'),
+      'utf8',
+    );
+    expect(llmModelConfig).not.toMatch(/id="llm-ctx-size"[\s\S]{0,160}step=\{1024\}/);
+    expect(llmModelConfig).toMatch(/id="llm-ctx-size"[\s\S]{0,160}step=\{1\}/);
 
     const presetModal = fs.readFileSync(
-      path.join(repoRoot, 'src/components/presets/preset-editor-modal.tsx'),
+      path.join(repoRoot, 'src/components/presets/editor/llm-deployment-fields.tsx'),
       'utf8',
     );
     expect(presetModal).not.toMatch(/id="preset-llm-ctx"[\s\S]{0,160}step=\{1024\}/);
@@ -69,23 +74,36 @@ describe('HTML5 number input stepMismatch regression guards', () => {
   });
 
   it('uses step=1 for custom video dims and step="any" for float inputs', () => {
-    const h3Form = fs.readFileSync(
-      path.join(repoRoot, 'src/components/studio/forms/minimax-h3-form.tsx'),
+    const h3Resolution = fs.readFileSync(
+      path.join(
+        repoRoot,
+        'src/components/studio/forms/minimax-h3/h3-resolution-controls.tsx',
+      ),
       'utf8',
     );
-    expect(h3Form).not.toMatch(/id="studio-minimax-width"[\s\S]{0,160}step=\{32\}/);
-    expect(h3Form).not.toMatch(/id="studio-minimax-height"[\s\S]{0,160}step=\{32\}/);
+    expect(h3Resolution).not.toMatch(/id="studio-minimax-width"[\s\S]{0,160}step=\{32\}/);
+    expect(h3Resolution).not.toMatch(/id="studio-minimax-height"[\s\S]{0,160}step=\{32\}/);
 
-    const charForm = fs.readFileSync(
-      path.join(repoRoot, 'src/components/studio/forms/character-studio-form.tsx'),
-      'utf8',
+    const charDir = path.join(
+      repoRoot,
+      'src/components/studio/forms/character-studio',
     );
-    expect(charForm).not.toMatch(/step=\{0\.05\}/);
-    expect(charForm).not.toMatch(/step=\{0\.5\}/);
-    expect(charForm).not.toMatch(/step=\{0\.1\}/);
+    const charFormSources = [
+      fs.readFileSync(
+        path.join(repoRoot, 'src/components/studio/forms/character-studio-form.tsx'),
+        'utf8',
+      ),
+      ...fs
+        .readdirSync(charDir)
+        .filter((file) => file.endsWith('.tsx'))
+        .map((file) => fs.readFileSync(path.join(charDir, file), 'utf8')),
+    ].join('\n');
+    expect(charFormSources).not.toMatch(/step=\{0\.05\}/);
+    expect(charFormSources).not.toMatch(/step=\{0\.5\}/);
+    expect(charFormSources).not.toMatch(/step=\{0\.1\}/);
 
     const genPanel = fs.readFileSync(
-      path.join(repoRoot, 'src/components/director/generation-panel.tsx'),
+      path.join(repoRoot, 'src/components/director/generation/mcp-generation-tab.tsx'),
       'utf8',
     );
     expect(genPanel).toContain("step={type === 'integer' ? 1 : 'any'}");

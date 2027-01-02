@@ -10,7 +10,7 @@ import {
 } from 'lucide-react';
 import { ApiClientError, apiRequest } from '@/lib/api-client';
 import type { StudioDriveMountResponse } from '@/lib/schemas/studio';
-import { useConsole } from '@/components/console-provider';
+import { useConsoleActions } from '@/components/console-provider';
 
 interface DriveMountModalProps {
   open: boolean;
@@ -27,7 +27,7 @@ export function DriveMountModal({
   onClose,
   onMounted,
 }: DriveMountModalProps) {
-  const { notify } = useConsole();
+  const { notify } = useConsoleActions();
   const dialogRef = useRef<HTMLDialogElement>(null);
 
   const [step, setStep] = useState<'idle' | 'starting' | 'awaiting' | 'confirming' | 'mounted'>('idle');

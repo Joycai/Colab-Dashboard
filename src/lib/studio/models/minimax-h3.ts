@@ -145,6 +145,15 @@ export const MINIMAX_H3_DURATION_PRESETS: readonly MiniMaxH3DurationPreset[] = [
   { length: 362, label: '约 15.1 秒 (362 帧)', approxSeconds: 15.08 },
 ] as const;
 
+export const MINIMAX_H3_DIRECTOR_RESOLUTIONS = [
+  { label: '896×512 (横屏)', width: 896, height: 512 },
+  { label: '1280×736 (高清)', width: 1280, height: 736 },
+  { label: '512×896 (竖屏)', width: 512, height: 896 },
+  { label: '768×768 (方屏)', width: 768, height: 768 },
+] as const;
+
+export const MINIMAX_H3_DIRECTOR_LENGTHS = [56, 73, 90, 107, 124, 141] as const;
+
 export function snapToMultipleOf32(value: number): number {
   const clamped = Math.min(Math.max(Math.round(value), 256), 1920);
   return Math.round(clamped / 32) * 32;
