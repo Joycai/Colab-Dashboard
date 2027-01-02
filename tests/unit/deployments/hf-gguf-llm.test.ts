@@ -127,6 +127,7 @@ describe('HF GGUF LLM deployment module', () => {
     expect(script).toContain('"CUDA" not in dev_out.upper()');
     expect(script).toContain('"-np", "1"');
     expect(script).toContain('def stop_existing_process(');
+    expect(script).not.toContain('local_dir_use_symlinks');
 
     const advice = getHfGgufLlmOptimizationAdvice(
       'T4',
@@ -149,6 +150,17 @@ describe('HF GGUF LLM deployment module', () => {
       'colab new -s llm-a100-01 --gpu A100 --high-mem',
     );
     expect(steps[3].command).toContain('127.0.0.1:8080:127.0.0.1:18080');
+    const cfSteps = generateHfGgufLlmCliSteps({
+      sessionName: 'llm-a100-01',
+      gpuModel: 'A100',
+      config: {
+        ...DEFAULT_HF_GGUF_LLM_DEPLOYMENT,
+        exposureMode: 'cloudflared',
+      },
+    });
+    expect(cfSteps[3].command).toContain('colab ssh -s llm-a100-01');
+    expect(cfSteps[3].command).not.toContain('colab exec');
+    expect(cfSteps[3].command).not.toContain('npx');
     expect(DEFAULT_HF_GGUF_LLM_DEPLOYMENT.remotePort).toBe(18080);
     expect(DEFAULT_GEMMA4_31B_WRITING_DEPLOYMENT.remotePort).toBe(18080);
 

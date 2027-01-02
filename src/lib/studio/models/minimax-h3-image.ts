@@ -4,6 +4,10 @@ import {
   type MiniMaxH3ImageQuantPreset,
 } from '@/lib/schemas/deployment';
 import type { MiniMaxH3ImageGenerateParams } from '@/lib/schemas/studio';
+import {
+  chainModelOnlyLoras,
+  resolveWorkflowSeed,
+} from '@/lib/studio/models/workflow-builder';
 
 export interface MiniMaxH3ImageResolutionPreset {
   id: string;
@@ -122,7 +126,7 @@ export function buildMiniMaxH3ImageComfyWorkflow(
   opts: BuildMiniMaxH3ImageWorkflowOptions,
 ): Record<string, { class_type: string; inputs: Record<string, unknown> }> {
   const { params, weights } = opts;
-  const seed = params.seed ?? Math.floor(Math.random() * 2_000_000_000);
+  const seed = resolveWorkflowSeed(params.seed);
   const imageInputPrefix = opts.imageInputPrefix ?? 'images.image_';
   const imageInputStartIndex = opts.imageInputStartIndex ?? 1;
 
@@ -143,19 +147,11 @@ export function buildMiniMaxH3ImageComfyWorkflow(
     },
   };
 
-  let unetOutputNode = '1';
-  enabledLoras.forEach((lora, idx) => {
-    const loraNodeId = String(20 + idx);
-    nodes[loraNodeId] = {
-      class_type: 'LoraLoaderModelOnly',
-      inputs: {
-        model: [unetOutputNode, 0],
-        lora_name: lora.name,
-        strength_model: lora.strength,
-      },
-    };
-    unetOutputNode = loraNodeId;
-  });
+  const [unetOutputNode] = chainModelOnlyLoras(
+    nodes,
+    ['1', 0],
+    enabledLoras.map((lora) => ({ loraName: lora.name, strength: lora.strength })),
+  );
 
   nodes['2'] = {
     class_type: 'ModelSamplingAuraFlow',

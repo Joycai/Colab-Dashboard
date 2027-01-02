@@ -1,4 +1,14 @@
-import { type GpuModel, SESSION_NAME_REGEX } from '@/lib/schemas/common';
+import { type GpuModel } from '@/lib/schemas/common';
+import {
+  buildColabNewCommand,
+  buildComfyAccessStep,
+  sanitizeDeploymentSessionName,
+} from '@/lib/deployments/shared/cli-steps';
+import {
+  buildComfyLaunchPythonBlock,
+  buildComfyNotebookFromScript,
+  buildComfyPythonPrelude,
+} from '@/lib/deployments/shared/comfy-runtime';
 import {
   DEFAULT_DRIVE_MODEL_DIR,
   DEFAULT_MINIMAX_H3_IMAGE_DEPLOYMENT,
@@ -423,6 +433,7 @@ MiniMax-H3-Image + ComfyUI 自动部署脚本（由 colab-dashboard 生成）
 
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -443,87 +454,7 @@ LAUNCH_FLAGS = ${JSON.stringify(launchFlags)}
 WEIGHT_MANIFEST = json.loads(${JSON.stringify(filesJson)})
 
 
-def run(cmd, check=True, env=None):
-    print(f"[RUN] {' '.join(cmd)}", flush=True)
-    proc = subprocess.Popen(
-        cmd,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        text=True,
-        bufsize=1,
-        env=env,
-    )
-    if proc.stdout is not None:
-        for line in proc.stdout:
-            print(line, end="", flush=True)
-    returncode = proc.wait()
-    if check and returncode != 0:
-        raise subprocess.CalledProcessError(returncode, cmd)
-    return returncode
-
-
-def stop_existing_process(pgrep_args, label):
-    run(["pkill"] + pgrep_args, check=False)
-    for _ in range(20):
-        res = subprocess.run(["pgrep"] + pgrep_args, capture_output=True)
-        if res.returncode != 0:
-            return
-        time.sleep(0.5)
-    print(f"[WARN] 旧 {label} 进程未在 10s 内退出，发送 SIGKILL", flush=True)
-    run(["pkill", "-9"] + pgrep_args, check=False)
-    time.sleep(1)
-
-
-def check_gpu():
-    print("==> 1/5 检查 GPU 与磁盘状态", flush=True)
-    run(["nvidia-smi"], check=False)
-    try:
-        import torch  # type: ignore
-
-        if not torch.cuda.is_available():
-            print(
-                "[ERROR] 未检测到可用的 CUDA GPU（torch.cuda.is_available() == False），请确认当前实例为 GPU 运行时且安装了 CUDA 版 PyTorch。",
-                file=sys.stderr,
-                flush=True,
-            )
-            sys.exit(1)
-        print(
-            f"[OK] PyTorch CUDA 可用: {torch.cuda.get_device_name(0)} (torch {torch.__version__}, CUDA {torch.version.cuda})",
-            flush=True,
-        )
-    except ImportError:
-        print("[WARN] 尚未安装 PyTorch，将在 ComfyUI 依赖安装阶段补齐。", flush=True)
-    total, used, free = shutil.disk_usage("/content")
-    print(
-        f"[DISK] /content total={total // (1024**3)}GB free={free // (1024**3)}GB",
-        flush=True,
-    )
-
-
-def ensure_drive_mounted():
-    print("==> 2/5 检查 Google Drive 挂载状态", flush=True)
-    mydrive = Path("/content/drive/MyDrive")
-    if mydrive.exists():
-        print(f"[OK] Google Drive 已挂载: {mydrive}", flush=True)
-        return
-
-    try:
-        from google.colab import drive  # type: ignore
-
-        print("[INFO] 正在尝试通过 google.colab.drive 挂载...", flush=True)
-        drive.mount("/content/drive")
-    except Exception as exc:
-        print(
-            "[ERROR] 未检测到 /content/drive/MyDrive。"
-            "请先在本地终端执行: colab drivemount -s <你的会话名> /content/drive",
-            file=sys.stderr,
-        )
-        print(f"[DETAIL] {exc}", file=sys.stderr)
-        sys.exit(1)
-
-    if not mydrive.exists():
-        print("[ERROR] /content/drive/MyDrive 仍不可用，已中止。", file=sys.stderr)
-        sys.exit(1)
+${buildComfyPythonPrelude()}
 
 
 def install_comfyui_and_nodes():
@@ -611,7 +542,6 @@ def sync_weights_with_drive():
             repo_id=entry["repo_id"],
             filename=entry["hf_path"],
             local_dir=str(raw_stage_dir),
-            local_dir_use_symlinks=False,
         )
         dl_path = Path(downloaded_path)
         if dl_path.resolve() != target_file.resolve():
@@ -632,7 +562,7 @@ def sync_weights_with_drive():
 
     yaml_lines = [
         "colab_drive_minimax_h3_image:",
-        f"  base_path: {ACTIVE_MODEL_DIR}",
+        f"  base_path: {json.dumps(ACTIVE_MODEL_DIR)}",
         "  diffusion_models: diffusion_models",
         "  text_encoders: text_encoders",
         "  vae: vae",
@@ -642,7 +572,7 @@ def sync_weights_with_drive():
         video_base = "/content/cache/minimax-h3" if Path("/content/cache/minimax-h3").exists() else SHARED_VIDEO_DRIVE_DIR
         yaml_lines.extend([
             "colab_drive_minimax_h3_shared:",
-            f"  base_path: {video_base}",
+            f"  base_path: {json.dumps(video_base)}",
             "  diffusion_models: diffusion_models",
             "  text_encoders: text_encoders",
             "  vae: vae",
@@ -652,52 +582,10 @@ def sync_weights_with_drive():
     print("[OK] 已写入 /content/extra_model_paths.yaml", flush=True)
 
 
-def launch_comfyui():
-    print("==> 5/5 启动 ComfyUI 服务", flush=True)
-    # 重要：此处绝不附加全局 SageAttention CLI 标志；所有加速均在工作流节点层按需启用
-    stop_existing_process(["-f", "ComfyUI/main.py"], "ComfyUI")
-
-    cmd_str = " ".join([sys.executable, f"{COMFY_DIR}/main.py"] + LAUNCH_FLAGS)
-    compile_env = "export TORCHINDUCTOR_CACHE_DIR=/content/cache/torch_compile\\n" if ENABLE_TORCH_COMPILE else ""
-    script_text = f"""#!/usr/bin/env bash
-set -euo pipefail
-{compile_env}cd {COMFY_DIR}
-exec {cmd_str}
-"""
-    starter_path = Path("/content/start_comfyui_minimax_h3_image.sh")
-    starter_path.write_text(script_text, encoding="utf-8")
-    starter_path.chmod(0o755)
-
-    log_file = open("/content/comfyui.log", "w", encoding="utf-8")
-    subprocess.Popen(
-        [str(starter_path)],
-        stdout=log_file,
-        stderr=subprocess.STDOUT,
-        start_new_session=True,
-    )
-    time.sleep(3)
-    print("[READY] ComfyUI 已在后台启动，日志路径: /content/comfyui.log", flush=True)
-
-    if EXPOSURE_MODE == "cloudflared":
-        run(
-            [
-                "bash",
-                "-c",
-                "command -v cloudflared >/dev/null || (curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o /usr/local/bin/cloudflared && chmod +x /usr/local/bin/cloudflared)",
-            ],
-            check=False,
-        )
-        cf_log = open("/content/cloudflared.log", "w", encoding="utf-8")
-        subprocess.Popen(
-            ["cloudflared", "tunnel", "--url", "http://127.0.0.1:8188"],
-            stdout=cf_log,
-            stderr=subprocess.STDOUT,
-            start_new_session=True,
-        )
-        time.sleep(4)
-        print("[TUNNEL] Cloudflared 隧道已启动，请查看 /content/cloudflared.log 获取公网地址", flush=True)
-    else:
-        print("[ACCESS] 请在本地终端通过 SSH 隧道转发 http://127.0.0.1:8188 访问 ComfyUI", flush=True)
+${buildComfyLaunchPythonBlock({
+  starterFilename: 'start_comfyui_minimax_h3_image.sh',
+  includeTorchCompile: true,
+})}
 
 
 if __name__ == "__main__":
@@ -714,185 +602,15 @@ export function generateMiniMaxH3ImageNotebook(
   config: MiniMaxH3ImageDeploymentConfig = DEFAULT_MINIMAX_H3_IMAGE_DEPLOYMENT,
 ): string {
   const profile = getMiniMaxH3ImageGpuProfile(gpuModel);
-  const files = resolveMiniMaxH3ImageFiles(profile.gpuModel, config);
-  const activeModelBaseDir =
-    config.driveCacheMode === 'nvme-sync'
-      ? '/content/cache/minimax-h3-image'
-      : config.driveModelDir;
-  const launchFlags = [
-    '--listen',
-    '127.0.0.1',
-    '--port',
-    '8188',
-    ...(profile.launchVramFlag ? [profile.launchVramFlag] : []),
-    '--extra-model-paths-config',
-    '/content/extra_model_paths.yaml',
-  ];
-
-  const manifestJson = JSON.stringify(
-    files.map((item) => ({
-      repo_id: item.repoId,
-      hf_path: item.hfPath,
-      comfy_subdir: item.comfySubdir,
-      filename: item.filename,
-      role: item.role,
-    })),
-    null,
-    2,
-  );
-
-  const cell1 = [
-    `# Cell 1: Mount Drive & GPU Check (${profile.gpuModel} · ${profile.vramLabel})\n`,
-    'import os, shutil\n',
-    'from google.colab import drive\n',
-    '\n',
-    '!nvidia-smi\n',
-    'total, used, free = shutil.disk_usage("/content")\n',
-    'print(f"/content disk free: {free // (1024**3)} GB")\n',
-    'if not os.path.exists("/content/drive/MyDrive"):\n',
-    '    drive.mount("/content/drive")\n',
-    `DRIVE_MODEL_DIR = ${JSON.stringify(config.driveModelDir)}\n`,
-    'print("Drive ready:", DRIVE_MODEL_DIR)\n',
-  ];
-
-  const cell2 = [
-    '# Cell 2: Install Latest ComfyUI (with MiniMaxH3ImageConditioning) & KJNodes\n',
-    'import os\n',
-    '\n',
-    'if not os.path.exists("/content/ComfyUI"):\n',
-    '    !git clone --depth 1 https://github.com/comfyanonymous/ComfyUI.git /content/ComfyUI\n',
-    'else:\n',
-    '    !git -C /content/ComfyUI pull --ff-only\n',
-    '!pip install -q -U huggingface_hub safetensors accelerate' +
-      (config.enableHfTransfer ? ' hf_transfer' : '') +
-      '\n',
-    '!pip install -q -r /content/ComfyUI/requirements.txt\n',
-    'if not os.path.exists("/content/ComfyUI/custom_nodes/ComfyUI-KJNodes"):\n',
-    '    !git clone --depth 1 https://github.com/kijai/ComfyUI-KJNodes.git /content/ComfyUI/custom_nodes/ComfyUI-KJNodes\n',
-    '!pip install -q -r /content/ComfyUI/custom_nodes/ComfyUI-KJNodes/requirements.txt\n',
-    ...(config.attentionMode === 'scoped-sage'
-      ? [
-          '# 仅安装节点级 SageAttention 依赖，严禁附加全局启动标志\n',
-          '!pip install -q triton sageattention\n',
-        ]
-      : []),
-  ];
-
-  const cell3 = [
-    '# Cell 3: Idempotent Drive Weight Sync & Cross-Template Qwen3-VL Reuse\n',
-    'import json, os, shutil, subprocess\n',
-    'from pathlib import Path\n',
-    `if ${config.enableHfTransfer ? 'True' : 'False'}:\n`,
-    '    os.environ["HF_HUB_ENABLE_HF_TRANSFER"] = "1"\n',
-    '    os.environ["HF_XET_HIGH_PERFORMANCE"] = "1"\n',
-    'from huggingface_hub import hf_hub_download\n',
-    '\n',
-    `DRIVE_MODEL_DIR = ${JSON.stringify(config.driveModelDir)}\n`,
-    `SHARED_VIDEO_DRIVE_DIR = ${JSON.stringify(DEFAULT_DRIVE_MODEL_DIR)}\n`,
-    `ACTIVE_MODEL_DIR = ${JSON.stringify(activeModelBaseDir)}\n`,
-    `DRIVE_CACHE_MODE = ${JSON.stringify(config.driveCacheMode)}\n`,
-    '\n',
-    `MANIFEST = json.loads(${JSON.stringify(manifestJson)})\n`,
-    'for entry in MANIFEST:\n',
-    '    target_dir = Path(DRIVE_MODEL_DIR) / entry["comfy_subdir"]\n',
-    '    target_dir.mkdir(parents=True, exist_ok=True)\n',
-    '    target_file = target_dir / entry["filename"]\n',
-    '    shared_file = Path(SHARED_VIDEO_DRIVE_DIR) / entry["comfy_subdir"] / entry["filename"]\n',
-    '    if target_file.exists() and target_file.stat().st_size > 1_048_576:\n',
-    '        print("[SKIP cached in Drive]", target_file)\n',
-    '        continue\n',
-    '    if shared_file.exists() and shared_file.stat().st_size > 1_048_576:\n',
-    '        print("[REUSE shared cache]", shared_file)\n',
-    '        shutil.copy2(str(shared_file), str(target_file))\n',
-    '        continue\n',
-    '    print("[DOWNLOAD -> Drive]", entry["hf_path"])\n',
-    '    hf_hub_download(repo_id=entry["repo_id"], filename=entry["hf_path"], local_dir=DRIVE_MODEL_DIR, local_dir_use_symlinks=False)\n',
-    '\n',
-    'if DRIVE_CACHE_MODE == "nvme-sync":\n',
-    '    Path(ACTIVE_MODEL_DIR).mkdir(parents=True, exist_ok=True)\n',
-    '    subprocess.run(["rsync", "-ah", "--info=progress2", f"{DRIVE_MODEL_DIR}/", f"{ACTIVE_MODEL_DIR}/"], check=True)\n',
-    '\n',
-    'Path("/content/extra_model_paths.yaml").write_text(\n',
-    '    f"colab_drive_minimax_h3_image:\\n  base_path: {ACTIVE_MODEL_DIR}\\n  diffusion_models: diffusion_models\\n  text_encoders: text_encoders\\n  vae: vae\\n  loras: loras\\n",\n',
-    '    encoding="utf-8",\n',
-    ')\n',
-    '!cat /content/extra_model_paths.yaml\n',
-  ];
-
-  const cell4 = [
-    '# Cell 4: Launch ComfyUI (without global SageAttention CLI flag)\n',
-    'import os, subprocess, sys, time\n',
-    '\n',
-    `LAUNCH_FLAGS = ${JSON.stringify(launchFlags)}\n`,
-    'env = os.environ.copy()\n',
-    ...(config.enableTorchCompile
-      ? ['env["TORCHINDUCTOR_CACHE_DIR"] = "/content/cache/torch_compile"\n']
-      : []),
-    'log_f = open("/content/comfyui.log", "w", encoding="utf-8")\n',
-    'subprocess.Popen([sys.executable, "/content/ComfyUI/main.py"] + LAUNCH_FLAGS, cwd="/content/ComfyUI", env=env, stdout=log_f, stderr=subprocess.STDOUT, start_new_session=True)\n',
-    'time.sleep(3)\n',
-    '!tail -n 20 /content/comfyui.log\n',
-    ...(config.exposureMode === 'cloudflared'
-      ? [
-          '!wget -q https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -O /usr/local/bin/cloudflared && chmod +x /usr/local/bin/cloudflared\n',
-          'subprocess.Popen(["cloudflared", "tunnel", "--url", "http://127.0.0.1:8188"], stdout=open("/content/cloudflared.log", "w"), stderr=subprocess.STDOUT, start_new_session=True)\n',
-          'time.sleep(4)\n',
-          '!grep -oE "https://[a-zA-Z0-9.-]+\\.trycloudflare\\.com" /content/cloudflared.log | tail -n 1\n',
-        ]
-      : [
-          'print("本地执行 SSH 转发: ssh -N -L 8188:127.0.0.1:8188 -o \\"ProxyCommand=colab ssh --proxy-mode -s <会话名>\\" root@colab")\n',
-        ]),
-  ];
-
-  const notebook = {
-    nbformat: 4,
-    nbformat_minor: 5,
-    metadata: {
-      colab: {
-        provenance: [],
-        gpuType: profile.gpuModel,
-      },
-      kernelspec: {
-        display_name: 'Python 3',
-        name: 'python3',
-      },
-      language_info: {
-        name: 'python',
-      },
-    },
-    cells: [
-      {
-        cell_type: 'code',
-        execution_count: null,
-        metadata: {},
-        outputs: [],
-        source: cell1,
-      },
-      {
-        cell_type: 'code',
-        execution_count: null,
-        metadata: {},
-        outputs: [],
-        source: cell2,
-      },
-      {
-        cell_type: 'code',
-        execution_count: null,
-        metadata: {},
-        outputs: [],
-        source: cell3,
-      },
-      {
-        cell_type: 'code',
-        execution_count: null,
-        metadata: {},
-        outputs: [],
-        source: cell4,
-      },
-    ],
-  };
-
-  return `${JSON.stringify(notebook, null, 2)}\n`;
+  const scriptSource = generateMiniMaxH3ImagePythonScript(profile.gpuModel, config);
+  return buildComfyNotebookFromScript({
+    gpuModel: profile.gpuModel,
+    vramLabel: profile.vramLabel,
+    title: 'MiniMax-H3-Image',
+    scriptFilename: 'deploy-minimax-h3-image.py',
+    scriptSource,
+    exposureMode: config.exposureMode,
+  });
 }
 
 export interface MiniMaxH3ImageCliStep {
@@ -902,21 +620,13 @@ export interface MiniMaxH3ImageCliStep {
   note: string;
 }
 
-function sanitizeSessionName(sessionName?: string): string {
-  const trimmed = sessionName?.trim() ?? '';
-  if (SESSION_NAME_REGEX.test(trimmed)) {
-    return trimmed;
-  }
-  return 'minimax-img-01';
-}
-
 export function generateMiniMaxH3ImageCliSteps(opts: {
   sessionName?: string;
   gpuModel?: string | null;
   highMem?: boolean;
   config?: MiniMaxH3ImageDeploymentConfig;
 }): MiniMaxH3ImageCliStep[] {
-  const safeSession = sanitizeSessionName(opts.sessionName);
+  const safeSession = sanitizeDeploymentSessionName(opts.sessionName, 'minimax-img-01');
   const profile = getMiniMaxH3ImageGpuProfile(opts.gpuModel);
   const config = opts.config ?? DEFAULT_MINIMAX_H3_IMAGE_DEPLOYMENT;
   const effectiveHighMem = profile.supportsHighMem
@@ -927,36 +637,15 @@ export function generateMiniMaxH3ImageCliSteps(opts: {
     config.quantPreset,
   );
 
-  const newCmd = [
-    'colab',
-    'new',
-    '-s',
-    safeSession,
-    '--gpu',
-    profile.gpuModel,
-    ...(effectiveHighMem ? ['--high-mem'] : []),
-  ].join(' ');
-
-  const accessStep: MiniMaxH3ImageCliStep =
-    config.exposureMode === 'cloudflared'
-      ? {
-          step: 4,
-          title: '查看 Cloudflared 访问链接',
-          command: `colab ssh -s ${safeSession} -- "grep -oE 'https://[a-zA-Z0-9.-]+\\.trycloudflare\\.com' /content/cloudflared.log | tail -n 1"`,
-          note: '复制输出中的 trycloudflare.com URL 到浏览器即可打开 ComfyUI',
-        }
-      : {
-          step: 4,
-          title: '建立安全 SSH 隧道访问 ComfyUI（或在 /studio 直接一键生成）',
-          command: `ssh -N -L 8188:127.0.0.1:8188 -o "ProxyCommand=colab ssh --proxy-mode -s ${safeSession}" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null root@colab`,
-          note: '保持终端运行即可在 http://127.0.0.1:8188 访问原生 ComfyUI；或直接在控制台 /studio?modality=image 操控生图工作台',
-        };
-
   return [
     {
       step: 1,
       title: `申请 ${profile.gpuModel} 实例（若已从 WebUI 启动可跳过）`,
-      command: newCmd,
+      command: buildColabNewCommand({
+        sessionName: safeSession,
+        gpuModel: profile.gpuModel,
+        highMem: effectiveHighMem,
+      }),
       note: `${profile.vramLabel} · ${effectiveQuant.toUpperCase()}${effectiveHighMem ? ' · High-RAM' : ''}`,
     },
     {
@@ -971,6 +660,12 @@ export function generateMiniMaxH3ImageCliSteps(opts: {
       command: `colab exec -s ${safeSession} -f deploy-minimax-h3-image.py --timeout 0`,
       note: '需先将下方「Python 脚本」保存为当前目录的 deploy-minimax-h3-image.py；--timeout 0 防止大模型下载期间超时中断',
     },
-    accessStep,
+    buildComfyAccessStep({
+      sessionName: safeSession,
+      exposureMode: config.exposureMode,
+      sshTitle: '建立安全 SSH 隧道访问 ComfyUI（或在 /studio 直接一键生成）',
+      sshNote:
+        '保持终端运行即可在 http://127.0.0.1:8188 访问原生 ComfyUI；或直接在控制台 /studio?modality=image 操控生图工作台',
+    }),
   ];
 }

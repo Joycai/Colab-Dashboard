@@ -98,6 +98,9 @@ describe('MiniMax-H3-Image deployment module', () => {
     expect(script).toContain('/content/cache/minimax-h3-image');
     expect(script).toContain('HF_HUB_ENABLE_HF_TRANSFER');
     expect(script).toContain('def stop_existing_process(');
+    expect(script).toContain('stop_existing_process(["-x", "llama-server"], "llama-server")');
+    expect(script).toContain('shlex.join(');
+    expect(script).not.toContain('local_dir_use_symlinks');
     expect(script).toContain('subprocess.Popen(');
     expect(script).toContain('torch.cuda.is_available()');
     expect(script).toContain('_hf_stage');

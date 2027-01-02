@@ -13,13 +13,15 @@ import type {
 import type { BillingResponse, ComputeUsageResult } from '@/lib/schemas/usage';
 import { getServerEnv } from '@/server/config/env';
 import { readSettings } from '@/server/config/settings-store';
+import {
+  COLAB_BILLING_SIGNUP_URL,
+  COLAB_INSTALL_COMMANDS,
+} from './constants';
 import { ColabAdapterError } from './errors';
 import { buildColabNewArgs } from './creation-manager';
 import { runColabCommand } from './exec';
 import { locateColabBinary } from './locator';
 import type { ColabCliAdapter } from './types';
-
-export type { ColabCliAdapter };
 import {
   cancelLoginSession,
   startLoginSession,
@@ -41,13 +43,10 @@ import {
   removeSessionEntry,
 } from './session-store';
 
-const INSTALL_COMMANDS = {
-  uv: 'uv tool install google-colab-cli',
-  pip: 'pip install google-colab-cli',
-  upgrade: 'colab update --install',
-};
+export type { ColabCliAdapter };
 
-const BILLING_SIGNUP_URL = 'https://colab.research.google.com/signup';
+const INSTALL_COMMANDS = COLAB_INSTALL_COMMANDS;
+const BILLING_SIGNUP_URL = COLAB_BILLING_SIGNUP_URL;
 
 export async function resolveReadyColabBinary(): Promise<{
   binaryPath: string;

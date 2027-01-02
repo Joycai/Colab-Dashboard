@@ -1,5 +1,6 @@
 import 'server-only';
 import { randomUUID } from 'node:crypto';
+import { isSingleShapeModel } from '@/lib/schemas/preset';
 import type {
   AuthGcpResponse,
   AuthLoginResponse,
@@ -304,10 +305,7 @@ export class MockColabCliAdapter implements ColabCliAdapter {
     }
 
     const sessionName = input.sessionName ?? `mock-${randomUUID().slice(0, 6)}`;
-    const isSingleShape =
-      input.acceleratorModel === 'L4' ||
-      input.acceleratorModel === 'V5E1' ||
-      input.acceleratorModel === 'V6E1';
+    const isSingleShape = isSingleShapeModel(input.acceleratorModel);
     const highMem = isSingleShape ? false : input.highMem;
 
     const instance: ColabInstance = {

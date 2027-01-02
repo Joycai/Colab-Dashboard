@@ -72,6 +72,9 @@ describe('Qwen-Image-Edit-2511 deployment module', () => {
     expect(script).toContain('HfApi().list_repo_files');
     expect(script).toContain('/content/cache/qwen-image-edit-2511');
     expect(script).toContain('def stop_existing_process(');
+    expect(script).toContain('stop_existing_process(["-x", "llama-server"], "llama-server")');
+    expect(script).toContain('shlex.join(');
+    expect(script).not.toContain('local_dir_use_symlinks');
     expect(script).toContain('subprocess.Popen(');
     expect(script).toContain('torch.cuda.is_available()');
   });

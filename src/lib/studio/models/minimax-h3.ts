@@ -1,4 +1,5 @@
 import { resolveMiniMaxH3Files } from '@/lib/deployments/minimax-h3';
+import { resolveWorkflowSeed } from '@/lib/studio/models/workflow-builder';
 import type { MiniMaxH3TurboMode, MiniMaxH3Workflow } from '@/lib/schemas/deployment';
 import type {
   MiniMaxH3GenerateParams,
@@ -234,7 +235,7 @@ export function buildMiniMaxH3ComfyWorkflow(
   opts: BuildMiniMaxH3WorkflowOptions,
 ): Record<string, { class_type: string; inputs: Record<string, unknown> }> {
   const { params, weights } = opts;
-  const seed = params.seed ?? Math.floor(Math.random() * 2_000_000_000);
+  const seed = resolveWorkflowSeed(params.seed);
   const steps =
     params.turboMode === 'turbo-4step'
       ? 4
