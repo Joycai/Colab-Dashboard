@@ -22,6 +22,7 @@ import {
 } from '@/components/console-provider';
 import { ApiClientError, apiRequest } from '@/lib/api-client';
 import { triggerTextDownload } from '@/lib/download';
+import { useCopyFeedback } from '@/lib/hooks/use-copy-feedback';
 import {
   MINIMAX_H3_IMAGE_COMMUNITY_REFS,
   MINIMAX_H3_IMAGE_GPU_PROFILES,
@@ -81,7 +82,7 @@ export function MiniMaxH3ImageDeploymentGuideContent({
   const [outputTab, setOutputTab] = useState<OutputTab>('cli');
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const { copiedKey, copyText } = useCopyFeedback(1_600);
 
   const activeProfile = useMemo(
     () => getMiniMaxH3ImageGpuProfile(selectedGpu),
@@ -148,9 +149,7 @@ export function MiniMaxH3ImageDeploymentGuideContent({
   };
 
   const handleCopy = async (key: string, text: string) => {
-    await navigator.clipboard.writeText(text).catch(() => undefined);
-    setCopiedKey(key);
-    setTimeout(() => setCopiedKey(null), 1600);
+    await copyText(key, text);
   };
 
   const handleSavePreset = async () => {
@@ -213,12 +212,12 @@ export function MiniMaxH3ImageDeploymentGuideContent({
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
             <ImageIcon className="h-4.5 w-4.5 shrink-0 text-slate-800" />
-            <h1
+            <h2
               id="deployment-guide-title"
               className="text-base font-semibold text-slate-900"
             >
               MiniMax-H3-Image 4K 生图与多图编辑部署方案
-            </h1>
+            </h2>
             <span className="rounded-md bg-slate-100 px-2 py-0.5 font-mono text-[11px] font-medium text-slate-700">
               ComfyUI · Comfy-Org/MiniMax-H3-Image
             </span>

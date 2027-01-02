@@ -56,4 +56,29 @@ describe('parsers & redactor hardening regressions', () => {
       '4/0AsecretCode',
     );
   });
+
+  it('redacts lastExecution lines in sessions parser and Python single-quoted dict secrets', () => {
+    const output = [
+      '[my-sess] ep-123 | Hardware: A100 | Shape: High-RAM | Variant: GPU | Status: idle',
+      '  Last Execution: python3 run.py --token=ya29.superSecretTokenValue1234',
+    ].join('\n');
+    const parsed = parseSessionLinesWithDiagnostics(output);
+    expect(parsed.instances).toHaveLength(1);
+    expect(parsed.instances[0].lastExecution).not.toContain(
+      'ya29.superSecretTokenValue1234',
+    );
+
+    const pyDict =
+      "{'access_token': 'py_tok_secret', 'apiKey': 'camel_secret'}";
+    const redactedDict = redactSensitiveText(pyDict);
+    expect(redactedDict).not.toContain('py_tok_secret');
+    expect(redactedDict).not.toContain('camel_secret');
+
+    expect(
+      redactSensitiveText("Proxy-Authorization: Basic abcdef1234"),
+    ).not.toContain('abcdef1234');
+    expect(
+      redactSensitiveText("X-Auth-Token: xauth-secret"),
+    ).not.toContain('xauth-secret');
+  });
 });

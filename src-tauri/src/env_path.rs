@@ -1,21 +1,21 @@
-#[cfg(all(unix, not(debug_assertions)))]
+#[cfg(all(unix, any(not(debug_assertions), test)))]
 use std::io::Read;
 #[cfg(all(unix, not(debug_assertions)))]
 use std::path::Path;
-#[cfg(all(unix, not(debug_assertions)))]
+#[cfg(all(unix, any(not(debug_assertions), test)))]
 use std::process::{Command, Stdio};
-#[cfg(all(unix, not(debug_assertions)))]
+#[cfg(all(unix, any(not(debug_assertions), test)))]
 use std::sync::mpsc;
-#[cfg(all(unix, not(debug_assertions)))]
+#[cfg(all(unix, any(not(debug_assertions), test)))]
 use std::thread;
-#[cfg(all(unix, not(debug_assertions)))]
+#[cfg(all(unix, any(not(debug_assertions), test)))]
 use std::time::{Duration, Instant};
 
-#[cfg(all(unix, not(debug_assertions)))]
+#[cfg(all(unix, any(not(debug_assertions), test)))]
 const PATH_START_MARKER: &str = "__COLAB_PATH_START__";
-#[cfg(all(unix, not(debug_assertions)))]
+#[cfg(all(unix, any(not(debug_assertions), test)))]
 const PATH_END_MARKER: &str = "__COLAB_PATH_END__";
-#[cfg(all(unix, not(debug_assertions)))]
+#[cfg(all(unix, any(not(debug_assertions), test)))]
 const SHELL_PROBE_TIMEOUT: Duration = Duration::from_secs(3);
 
 #[cfg(any(not(debug_assertions), test))]
@@ -60,13 +60,14 @@ fn colab_exists_in_path(path_value: &str) -> bool {
     false
 }
 
-#[cfg(all(unix, not(debug_assertions)))]
-fn probe_login_shell_path() -> Option<String> {
-    let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".to_string());
-    let script = format!("printf '%s%s%s' '{PATH_START_MARKER}' \"$PATH\" '{PATH_END_MARKER}'");
-
-    let mut child = Command::new(shell)
-        .args(["-lc", &script])
+#[cfg(all(unix, any(not(debug_assertions), test)))]
+fn probe_command_path_with_timeout(
+    program: &str,
+    args: &[&str],
+    timeout: Duration,
+) -> Option<String> {
+    let mut child = Command::new(program)
+        .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -90,7 +91,7 @@ fn probe_login_shell_path() -> Option<String> {
         }
     });
 
-    let deadline = Instant::now() + SHELL_PROBE_TIMEOUT;
+    let deadline = Instant::now() + timeout;
     let mut collected = Vec::new();
     let mut child_exited_ok = false;
 
@@ -158,6 +159,13 @@ fn probe_login_shell_path() -> Option<String> {
     extract_delimited_path(&text)
 }
 
+#[cfg(all(unix, not(debug_assertions)))]
+fn probe_login_shell_path() -> Option<String> {
+    let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".to_string());
+    let script = format!("printf '%s%s%s' '{PATH_START_MARKER}' \"$PATH\" '{PATH_END_MARKER}'");
+    probe_command_path_with_timeout(&shell, &["-lc", &script], SHELL_PROBE_TIMEOUT)
+}
+
 #[cfg(not(debug_assertions))]
 pub fn build_enriched_path() -> String {
     let sep = if cfg!(windows) { ';' } else { ':' };
@@ -217,5 +225,21 @@ mod tests {
             ':',
         );
         assert_eq!(merged, "/opt/homebrew/bin:/usr/bin:/usr/local/bin:/bin");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn probe_returns_without_blocking_when_background_child_holds_stdout() {
+        let script = format!(
+            "printf '%s/tmp/mock-bin%s' '{PATH_START_MARKER}' '{PATH_END_MARKER}'; (sleep 5) &"
+        );
+        let start = Instant::now();
+        let result = probe_command_path_with_timeout(
+            "/bin/sh",
+            &["-c", &script],
+            SHELL_PROBE_TIMEOUT,
+        );
+        assert_eq!(result, Some("/tmp/mock-bin".to_string()));
+        assert!(start.elapsed() < Duration::from_secs(2));
     }
 }

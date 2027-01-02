@@ -59,11 +59,20 @@ colab-dashboard/
 │   │   ├── dashboard/                  # 首页 4 列 KPI 与双栏速览工作区
 │   │   ├── instances/                  # 运行实例列表、筛选与会话 GCP 授权工具
 │   │   ├── studio/                     # 创作工坊 UI（模态切换、运行时条、MiniMax-H3 表单、裁切器、本地画廊）
+│   │   ├── director/                   # 视频导演工作台、3D 预演台、MCP 配置与 Flow 续拍面板
 │   │   ├── llm/                        # HF GGUF LLM 部署参数、127.0.0.1 接入卡片与对话测试台
-│   │   └── presets/                    # 预配置硬件与部署模板（MiniMax-H3 / HF GGUF LLM）网格及工作台
+│   │   └── presets/                    # 预配置硬件与部署模板（MiniMax-H3 / Image / Qwen-2511 / HF GGUF LLM）
 │   ├── server/
+│   │   ├── runtime/                    # 跨领域共享底座（loopback、ssh-tunnel、drive-mount-manager、deployment coordinator）
+│   │   ├── http/                       # SSRF / 回环守卫 url-guard、Range 206 流式输出 file-stream、统一 response
+│   │   ├── fs/                         # 跨 HMR 串行化原子 JSON/文件写入 atomic-json-store
+│   │   ├── process/                    # 子进程退出清理注册表
+│   │   ├── system/                     # 宿主系统工具（如本地目录选择器）
+│   │   ├── director/                   # 项目注册/扫描、资产暂存、Blender GLB 转换、MCP 与 Flow 续拍
 │   │   ├── colab/
 │   │   │   ├── adapter.ts              # ColabCliAdapter 工厂（real / mock）
+│   │   │   ├── constants.ts            # CLI 安装命令与计费 URL 常量
+│   │   │   ├── instance-service.ts     # 预设硬件覆盖与实例创建编排
 │   │   │   ├── real-adapter.ts         # 调用真实 colab 二进制
 │   │   │   ├── mock-adapter.ts         # 离线开发与测试用模拟适配器
 │   │   │   ├── locator.ts              # CLI 二进制发现与健康检查
@@ -71,11 +80,11 @@ colab-dashboard/
 │   │   │   └── redactor.ts             # stdout/stderr 敏感信息脱敏
 │   │   ├── presets/
 │   │   │   ├── store.ts                # 原子化读写本地 presets.json（含内置模板增量播种）
-│   │   │   └── defaults.ts             # 默认内置硬件与 MiniMax-H3 部署预设定义
+│   │   │   └── defaults.ts             # 默认内置硬件与部署预设定义
 │   │   ├── studio/
 │   │   │   ├── asset-store.ts          # .local-data/studio/ 原子化任务/资产存储与防穿越校验
-│   │   │   ├── tunnel-manager.ts       # 127.0.0.1 回环 SSH ComfyUI 隧道管理（预检 ~/.ssh/id_ed25519.pub / id_ecdsa.pub）
-│   │   │   ├── drive-mount-manager.ts  # 受管交互式 colab drivemount 流程管理
+│   │   │   ├── media-sniff.ts          # 媒体文件魔数格式探测
+│   │   │   ├── tunnel-manager.ts       # 127.0.0.1 回环 SSH ComfyUI 隧道管理
 │   │   │   ├── runtime-orchestrator.ts # 实例初始化部署、ComfyUI 健康与权重探测
 │   │   │   ├── comfy-client.ts         # 仅限回环的 ComfyUI HTTP 客户端
 │   │   │   ├── job-runner.ts           # 统一多模态任务执行器（含 SDPA 自动回退）
@@ -89,21 +98,27 @@ colab-dashboard/
 │   │       └── origin-guard.ts         # 变更路由同源安全校验
 │   └── lib/
 │       ├── deployments/
+│       │   ├── shared/                 # ComfyUI Python prelude/launcher/notebook 与 CLI 步骤共享模块
 │       │   ├── minimax-h3.ts           # MiniMax-H3 多显卡档位、Drive 缓存与脚本/Notebook 生成
+│       │   ├── minimax-h3-image.ts     # MiniMax-H3-Image 多显卡生图部署模板
+│       │   ├── qwen-image-edit-2511.ts # Qwen-Image-Edit-2511 换人换装部署模板
 │       │   └── hf-gguf-llm.ts          # Hugging Face GGUF LLM 多显卡量化、llama-server 脚本与 OpenAI 示例
 │       ├── studio/
-│       │   ├── registry.ts             # 多模态工作台与模型插件注册表（video / image）
-│       │   └── models/minimax-h3.ts    # MiniMax-H3 参数预设（含自定义分辨率与 Turbo LoRA 768p 推荐/偏离提示）与 ComfyUI V3 工作流构建
+│       │   ├── registry.ts             # 多模态工作台与模型插件注册表（video / image / character）
+│       │   └── models/                 # workflow-builder 与各模型 ComfyUI 工作流构建器
 │       └── schemas/
 │           ├── common.ts               # 通用加速器/会话校验 schema
 │           ├── cli.ts                  # CLI 状态与配置 schema
 │           ├── auth.ts                 # 认证状态与操作 schema
 │           ├── usage.ts                # 算力积分 schema
-│           ├── deployment.ts           # 多部署模板扩展配置（minimax-h3 / hf-gguf-llm）schema
+│           ├── deployment.ts           # 多部署模板扩展配置 schema
+│           ├── director.ts             # 视频导演工作台、MCP 与 Flow 契约 schema
 │           ├── llm.ts                  # LLM API 部署、隧道与对话测试 schema
 │           ├── studio.ts               # 创作工坊资产、任务、运行时与多模态目录 schema
 │           ├── instance.ts             # 实例与创建/销毁/显卡覆盖请求 schema
 │           └── preset.ts               # 预配置模板 schema
+├── src-tauri/                          # Tauri v2 桌面端壳（navigation/env_path/health/sidecar）
+├── scripts/                            # 桌面端 sidecar 打包与构建脚本
 └── tests/
     ├── fixtures/colab-cli/             # 真实 CLI 输出样本（脱敏）
     ├── unit/colab/                     # 解析器、路径探测、脱敏器单元测试

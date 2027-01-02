@@ -28,14 +28,8 @@ import {
   type MiniMaxH3ImageFormDraft,
 } from '@/components/studio/forms/minimax-h3-image-form';
 import { RuntimeBar } from '@/components/studio/runtime-bar';
+import { ACTIVE_STUDIO_JOB_STATUSES } from '@/components/studio/forms/shared';
 import { StudioGallery } from '@/components/studio/studio-gallery';
-
-const ACTIVE_STATUSES = new Set([
-  'queued',
-  'uploading',
-  'running',
-  'downloading',
-]);
 
 export function StudioWorkspace() {
   const { cliStatus, instances, presets, notify } = useConsole();
@@ -181,7 +175,7 @@ export function StudioWorkspace() {
   }, [runtime?.prepareState, preferredSession, refreshRuntime]);
 
   // Poll active generation jobs.
-  const hasActiveJobs = jobs.some((job) => ACTIVE_STATUSES.has(job.status));
+  const hasActiveJobs = jobs.some((job) => ACTIVE_STUDIO_JOB_STATUSES.has(job.status));
   useEffect(() => {
     if (!hasActiveJobs) return;
     const timer = setInterval(() => {

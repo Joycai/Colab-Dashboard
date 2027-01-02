@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import { ACTIVE_STUDIO_JOB_STATUSES } from '@/components/studio/forms/shared';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -24,12 +25,7 @@ interface StudioGalleryProps {
   onReuseParams: (job: PublicStudioJob) => void;
 }
 
-const ACTIVE_STATUSES = new Set([
-  'queued',
-  'uploading',
-  'running',
-  'downloading',
-]);
+const ACTIVE_STATUSES = ACTIVE_STUDIO_JOB_STATUSES;
 
 export function StudioGallery({
   jobs,
