@@ -4,7 +4,8 @@ import { useMemo, useState } from 'react';
 import { AlertTriangle, Sparkles, Zap } from 'lucide-react';
 import {
   type DeploymentGuideTarget,
-  useConsole,
+  useConsoleActions,
+  useConsoleData,
 } from '@/components/console-provider';
 import {
   GuideAdviceGrid,
@@ -46,8 +47,8 @@ export function MiniMaxH3DeploymentGuideContent({
   target,
   onSavingChange,
 }: MiniMaxH3DeploymentGuideContentProps) {
-  const { cliStatus, authStatus, closeDeploymentGuide, openLaunchModal } =
-    useConsole();
+  const { cliStatus, authStatus } = useConsoleData();
+  const { closeDeploymentGuide, openLaunchModal } = useConsoleActions();
 
   const initialDeployment =
     target.preset.deployment?.templateId === 'minimax-h3'

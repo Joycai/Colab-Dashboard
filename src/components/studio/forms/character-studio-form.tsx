@@ -36,7 +36,7 @@ import {
   buildCharacterTaskPromptTemplate,
   getRecommendedQwenLorasForTask,
 } from '@/lib/studio/models/qwen-image-edit-2511';
-import { useConsole } from '@/components/console-provider';
+import { useConsoleActions } from '@/components/console-provider';
 import { ImageCropperModal } from '@/components/studio/image-cropper-modal';
 
 export type CharacterStudioEngine = 'qwen-image-edit-2511' | 'minimax-h3-image';
@@ -135,7 +135,7 @@ export function CharacterStudioForm({
   availableLoras,
   onJobCreated,
 }: CharacterStudioFormProps) {
-  const { notify } = useConsole();
+  const { notify } = useConsoleActions();
 
   const [uploadingSlot, setUploadingSlot] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);

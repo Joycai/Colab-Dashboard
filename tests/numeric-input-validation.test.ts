@@ -50,15 +50,20 @@ describe('LLM smoke test parameter parsing', () => {
 
 describe('HTML5 number input stepMismatch regression guards', () => {
   it('does not regress LLM smoke test or ctxSize step attributes', () => {
-    const llmWorkspace = fs.readFileSync(
-      path.join(repoRoot, 'src/components/llm/llm-gateway-workspace.tsx'),
+    const llmSmokeChat = fs.readFileSync(
+      path.join(repoRoot, 'src/components/llm/llm-smoke-chat-card.tsx'),
       'utf8',
     );
-    expect(llmWorkspace).not.toMatch(/id="llm-chat-max-tokens"[\s\S]{0,160}step=\{64\}/);
-    expect(llmWorkspace).toMatch(/id="llm-chat-max-tokens"[\s\S]{0,160}step=\{1\}/);
-    expect(llmWorkspace).toMatch(/id="llm-chat-temp"[\s\S]{0,160}step="any"/);
-    expect(llmWorkspace).not.toMatch(/id="llm-ctx-size"[\s\S]{0,160}step=\{1024\}/);
-    expect(llmWorkspace).toMatch(/id="llm-ctx-size"[\s\S]{0,160}step=\{1\}/);
+    expect(llmSmokeChat).not.toMatch(/id="llm-chat-max-tokens"[\s\S]{0,160}step=\{64\}/);
+    expect(llmSmokeChat).toMatch(/id="llm-chat-max-tokens"[\s\S]{0,160}step=\{1\}/);
+    expect(llmSmokeChat).toMatch(/id="llm-chat-temp"[\s\S]{0,160}step="any"/);
+
+    const llmModelConfig = fs.readFileSync(
+      path.join(repoRoot, 'src/components/llm/llm-model-config-card.tsx'),
+      'utf8',
+    );
+    expect(llmModelConfig).not.toMatch(/id="llm-ctx-size"[\s\S]{0,160}step=\{1024\}/);
+    expect(llmModelConfig).toMatch(/id="llm-ctx-size"[\s\S]{0,160}step=\{1\}/);
 
     const presetModal = fs.readFileSync(
       path.join(repoRoot, 'src/components/presets/editor/llm-deployment-fields.tsx'),

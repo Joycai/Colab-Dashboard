@@ -36,7 +36,7 @@ import {
   MINIMAX_H3_DURATION_PRESETS,
   snapToMultipleOf32,
 } from '@/lib/studio/models/minimax-h3';
-import { useConsole } from '@/components/console-provider';
+import { useConsoleActions } from '@/components/console-provider';
 import { ImageCropperModal } from '@/components/studio/image-cropper-modal';
 
 export interface MiniMaxH3FormDraft {
@@ -114,7 +114,7 @@ export function MiniMaxH3Form({
   availableLoras = [],
   onJobCreated,
 }: MiniMaxH3FormProps) {
-  const { notify } = useConsole();
+  const { notify } = useConsoleActions();
 
   const [uploadingSlot, setUploadingSlot] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);

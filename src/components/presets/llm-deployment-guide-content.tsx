@@ -5,7 +5,8 @@ import { useMemo, useState } from 'react';
 import { Bot, HardDrive, Zap } from 'lucide-react';
 import {
   type DeploymentGuideTarget,
-  useConsole,
+  useConsoleActions,
+  useConsoleData,
 } from '@/components/console-provider';
 import { GuideAdviceGrid } from '@/components/presets/guide/advice-grid';
 import { GpuTierSelector } from '@/components/presets/guide/gpu-tier-selector';
@@ -46,8 +47,8 @@ export function LlmDeploymentGuideContent({
   onSavingChange,
 }: LlmDeploymentGuideContentProps) {
   const router = useRouter();
-  const { cliStatus, authStatus, closeDeploymentGuide, openLaunchModal } =
-    useConsole();
+  const { cliStatus, authStatus } = useConsoleData();
+  const { closeDeploymentGuide, openLaunchModal } = useConsoleActions();
 
   const initialDeployment =
     target.preset.deployment?.templateId === 'hf-gguf-llm'

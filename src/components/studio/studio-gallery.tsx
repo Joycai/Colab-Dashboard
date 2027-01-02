@@ -17,7 +17,7 @@ import {
 } from 'lucide-react';
 import { ApiClientError, apiRequest, formatLocalTime } from '@/lib/api-client';
 import type { PublicStudioJob, StudioModality } from '@/lib/schemas/studio';
-import { useConsole } from '@/components/console-provider';
+import { useConsoleActions } from '@/components/console-provider';
 
 interface StudioGalleryProps {
   jobs: PublicStudioJob[];
@@ -32,7 +32,7 @@ export function StudioGallery({
   onRefreshJobs,
   onReuseParams,
 }: StudioGalleryProps) {
-  const { notify } = useConsole();
+  const { notify } = useConsoleActions();
   const [filter, setFilter] = useState<'all' | StudioModality>('all');
   const [busyJobId, setBusyJobId] = useState<string | null>(null);
   const [confirmDeleteJobId, setConfirmDeleteJobId] = useState<string | null>(null);

@@ -24,7 +24,7 @@ import type {
   PublicStudioJob,
 } from '@/lib/schemas/studio';
 import { MINIMAX_H3_IMAGE_RESOLUTION_PRESETS } from '@/lib/studio/models/minimax-h3-image';
-import { useConsole } from '@/components/console-provider';
+import { useConsoleActions } from '@/components/console-provider';
 import { ImageCropperModal } from '@/components/studio/image-cropper-modal';
 
 export interface MiniMaxH3ImageFormDraft {
@@ -72,7 +72,7 @@ export function MiniMaxH3ImageForm({
   isMock,
   onJobCreated,
 }: MiniMaxH3ImageFormProps) {
-  const { notify } = useConsole();
+  const { notify } = useConsoleActions();
 
   const [uploading, setUploading] = useState(false);
   const [submitting, setSubmitting] = useState(false);

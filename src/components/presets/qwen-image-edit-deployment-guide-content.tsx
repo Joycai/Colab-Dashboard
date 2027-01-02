@@ -5,7 +5,8 @@ import { useMemo, useState } from 'react';
 import { Shirt, Zap } from 'lucide-react';
 import {
   type DeploymentGuideTarget,
-  useConsole,
+  useConsoleActions,
+  useConsoleData,
 } from '@/components/console-provider';
 import {
   GuideAdviceGrid,
@@ -48,8 +49,8 @@ export function QwenImageEditDeploymentGuideContent({
   onSavingChange,
 }: QwenImageEditDeploymentGuideContentProps) {
   const router = useRouter();
-  const { cliStatus, authStatus, closeDeploymentGuide, openLaunchModal } =
-    useConsole();
+  const { cliStatus, authStatus } = useConsoleData();
+  const { closeDeploymentGuide, openLaunchModal } = useConsoleActions();
 
   const initialDeployment =
     target.preset.deployment?.templateId === 'qwen-image-edit-2511'

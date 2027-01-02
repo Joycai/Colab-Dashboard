@@ -3,7 +3,7 @@
 import type { ReactNode } from 'react';
 import { useCallback, useState } from 'react';
 import { ExternalLink, Play, Save, X } from 'lucide-react';
-import { useConsole } from '@/components/console-provider';
+import { useConsoleActions } from '@/components/console-provider';
 import { ApiClientError, apiRequest } from '@/lib/api-client';
 import type { GpuModel } from '@/lib/schemas/common';
 import type { DeploymentConfig } from '@/lib/schemas/deployment';
@@ -20,7 +20,7 @@ export function useGuideSavePreset(options: {
   onSavingChange?: (saving: boolean) => void;
 }) {
   const { presetId, onSavingChange } = options;
-  const { refreshPresets, notify } = useConsole();
+  const { refreshPresets, notify } = useConsoleActions();
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
