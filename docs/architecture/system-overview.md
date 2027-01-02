@@ -52,16 +52,17 @@ colab-dashboard/
 │   │           ├── route.ts            # GET：预设列表；POST：新建预设
 │   │           └── [id]/route.ts       # PATCH：更新预设；DELETE：删除预设
 │   ├── components/
-│   │   ├── console-provider.tsx        # 跨路由共享状态与弹窗协调 Context
+│   │   ├── console-provider.tsx        # 跨路由共享状态聚合入口（re-export 细粒度 Hook 与类型）
+│   │   ├── console/                    # 3-Context 拆分（Data / Ui / Actions）与类型定义
 │   │   ├── layout/                     # 左侧导航栏（Sidebar）、顶部状态栏（Topbar）、ConsoleShell
 │   │   ├── cli/                        # CLI 诊断与路径配置弹窗
 │   │   ├── auth/                       # 全局 OAuth 登录与登出确认弹窗
 │   │   ├── dashboard/                  # 首页 4 列 KPI 与双栏速览工作区
 │   │   ├── instances/                  # 运行实例列表、筛选与会话 GCP 授权工具
-│   │   ├── studio/                     # 创作工坊 UI（模态切换、运行时条、MiniMax-H3 表单、裁切器、本地画廊）
-│   │   ├── director/                   # 视频导演工作台、3D 预演台、MCP 配置与 Flow 续拍面板
-│   │   ├── llm/                        # HF GGUF LLM 部署参数、127.0.0.1 接入卡片与对话测试台
-│   │   └── presets/                    # 预配置硬件与部署模板（MiniMax-H3 / Image / Qwen-2511 / HF GGUF LLM）
+│   │   ├── studio/                     # 创作工坊 UI（模态切换、运行时条、裁切器、本地画廊与 forms/{minimax-h3,minimax-h3-image,character-studio}/ 表单）
+│   │   ├── director/                   # 视频导演工作台（workspace/、previs/ 3D 预演台、generation/、mcp/ 与 flow-relay/ 续拍面板）
+│   │   ├── llm/                        # HF GGUF LLM 网关（use-llm-gateway-runtime、smoke-test-params 与运行时/配置/端点/冒烟测试卡片）
+│   │   └── presets/                    # 预配置硬件与部署模板（guide/ 共享部署指引组件与 editor/ 编辑器子模块）
 │   ├── server/
 │   │   ├── runtime/                    # 跨领域共享底座（loopback、ssh-tunnel、drive-mount-manager、deployment coordinator）
 │   │   ├── http/                       # SSRF / 回环守卫 url-guard、Range 206 流式输出 file-stream、统一 response
@@ -157,7 +158,10 @@ colab-dashboard/
 | `/api/presets/[id]` | `DELETE` | F5 | 删除预配置实例模板 |
 | `/api/studio/catalog` | `GET` | Studio | 返回多模态工作台（`video` / `image`）与已注册模型插件目录 |
 | `/api/studio/runtime` | `GET` | Studio | 查询目标实例的部署进度、Drive 状态、SSH 隧道与 ComfyUI 模型就绪状态 |
-| `/api/studio/runtime/prepare` | `POST` | Studio | 触发目标实例一键部署 ComfyUI + MiniMax-H3 |
+| `/api/health` | `GET` | System | 服务端健康检查（桌面端回传 `X-Colab-Instance-Token`） |
+| `/api/system/open-url` | `POST` | System | 受控打开外部 `http`/`https` 链接 |
+| `/api/director/**` | `GET` / `POST` / `PUT` / `PATCH` / `DELETE` | Director | 视频项目扫描/状态同步、文件读取、资产暂存、Blender `.blend` → GLB 转换、MCP 配置/测试/调用与 Flow 续拍接力 |
+| `/api/studio/runtime/prepare` | `POST` / `DELETE` | Studio | 触发或中止目标实例一键部署 ComfyUI + MiniMax-H3 |
 | `/api/studio/runtime/drive-mount` | `POST` | Studio | 发起/确认/取消受管交互式 `colab drivemount` |
 | `/api/studio/runtime/tunnel` | `POST` / `DELETE` | Studio | 建立或关闭到实例 8188 端口的 `127.0.0.1` SSH 隧道（Real 模式先预检 `~/.ssh/id_ed25519.pub` 或 `id_ecdsa.pub`） |
 | `/api/studio/uploads` | `POST` | Studio | 上传参考图素材至 `.local-data/studio/inputs/` |
@@ -165,7 +169,7 @@ colab-dashboard/
 | `/api/studio/jobs/[id]` | `GET` / `DELETE` | Studio | 查询单任务状态；取消任务或清理本地记录与产物 |
 | `/api/studio/assets/[id]` | `GET` | Studio | 流式读取本地输入/输出媒体文件（支持 HTTP `Range` 206） |
 | `/api/llm/runtime` | `GET` | LLM API | 查询目标实例的 LLM 部署进度、Drive 状态、隧道与 `/v1/models` 状态 |
-| `/api/llm/runtime/prepare` | `POST` | LLM API | 触发目标实例一键安装 `llama-server`、缓存 GGUF 并启动 OpenAI API |
+| `/api/llm/runtime/prepare` | `POST` / `DELETE` | LLM API | 异步触发（返回 `202`）或中止目标实例一键安装 `llama-server`、缓存 GGUF 并启动 OpenAI API |
 | `/api/llm/tunnel` | `POST` | LLM API | 连接或断开本机 `127.0.0.1` OpenAI API SSH 隧道 |
 | `/api/llm/chat` | `POST` | LLM API | 转发 OpenAI `/v1/chat/completions` 冒烟对话测试 |
 
@@ -224,10 +228,10 @@ colab-dashboard/
 
 ## 4. UI 信息架构
 
-控制台采用 **左侧精简导航栏（Sidebar）+ 顶部状态条（Topbar）+ 三模块独立路由** 的多页应用架构，各路由共享 `ConsoleProvider` 全局状态与原生 `<dialog>` 模态框：
+控制台采用 **左侧精简导航栏（Sidebar）+ 顶部状态条（Topbar）+ 六模块独立路由** 的多页应用架构，各路由共享拆分后的 3-Context `ConsoleProvider`（`ConsoleDataContext` / `ConsoleUiContext` / `ConsoleActionsContext`，并保留 `useConsole()` 聚合 Hook 与热点组件精细订阅）及原生 `<dialog>` 模态框：
 
 1. **全局导航与环境区（Sidebar + Topbar）**：
-   - 左侧导航切换 **总览（`/`）**、**实例管理（`/instances`）** 与 **模板配置（`/presets`）**，并在窄屏下自动折叠为顶部水平导航标签；
+   - 左侧导航切换 **总览（`/`）**、**实例管理（`/instances`）**、**模板配置（`/presets`）**、**创作工坊（`/studio`）**、**导演工作台（`/director`）** 与 **LLM API（`/llm`）**，并在窄屏下自动折叠为顶部水平导航标签；
    - 侧栏底部常驻本地 `colab` CLI 状态（点击打开 CLI 诊断与路径配置弹窗）与当前 Google Colab 账号状态（支持随时触发 OAuth 登录或二次确认登出）；
    - 顶部栏展示当前页面标题、Mock 模式醒目标识及全局「全部刷新」控制。
 2. **总览首页（`/`）**：
@@ -238,4 +242,9 @@ colab-dashboard/
    - **会话级 GCP 服务授权** 工具卡片（校验登录与会话后生成安全的本地 `colab auth` 命令指引）。
 4. **模板配置（`/presets`）**：
    - 按硬件类型与部署模板筛选的预配置模板卡片网格（对接本地 `presets.json` 原子持久化存储），支持新建、编辑、复制、二次确认删除及基于模板一键创建实例；
-   - 针对绑定部署配置的模板（如内置 `MiniMax-H3 音视频生成部署`）提供「部署与加速工作台」模态框，支持多显卡档位匹配（`G4` / `H100` / `A100` / `L4`）、Google Drive 持久化缓存策略（防重复下载及 NVMe 暂存）、MiniMax-H3 加速参数配置，以及导出本地 `.py` / `.ipynb` 与 `colab drivemount` / `colab exec` 执行命令。
+   - 针对绑定部署配置的模板提供按需懒加载（`next/dynamic(..., { ssr: false })`）的「部署与加速工作台」模态框 `DeploymentGuideModal`，复用 `presets/guide/` 共享骨架与区块，支持多显卡档位匹配、Google Drive 持久化缓存策略、专属加速参数配置及导出本地 `.py` / `.ipynb` 与执行命令。
+5. **创作工坊（`/studio`）**：
+   - 提供 `video`（MiniMax-H3）、`image`（MiniMax-H3-Image）与 `character`（Qwen-Image-Edit-2511 / MiniMax-H3-Image 双引擎换人换装）三大模态表单（共用 `forms/media-slot-card.tsx`、`forms/advanced-params-disclosure.tsx` 与 `forms/use-studio-media.ts`）、受管隧道运行时条与支持 HTTP Range 206 流式预览的本地画廊。
+6. **导演工作台（`/director`）与 LLM API 网关（`/llm`）**：
+   - `/director` 由 `workspace/` 状态/布局子模块、`previs/` 隔离 Three.js 生命周期的 3D 预演台、`generation/` H3/MCP 生成台、`flow-relay/` 续拍接力面板与 `mcp/` 服务配置弹窗组成；
+   - `/llm` 由 `use-llm-gateway-runtime.ts`、`smoke-test-params.ts` 与运行时条、模型配置、OpenAI 端点及对话冒烟测试卡片组成。

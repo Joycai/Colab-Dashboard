@@ -133,6 +133,7 @@ pnpm lint        # 执行 ESLint 代码检查
 pnpm typecheck   # 执行 TypeScript 类型检查（tsc --noEmit）
 pnpm test        # 运行 Vitest 单元测试、API 路由测试与 CLI 夹具测试
 pnpm test:watch  # 以监听模式运行 Vitest
+pnpm test:rust   # 运行 Tauri 桌面端 Rust 单元测试
 ```
 
 ---
@@ -184,18 +185,24 @@ colab-dashboard/
 │       └── system-overview.md        # Next.js 系统结构、API 路由与数据模型
 ├── plans/
 │   └── README.md                     # 分阶段实施计划路线图（001 ~ 004）
+├── scripts/                          # 桌面端 sidecar 打包与构建脚本
+├── src-tauri/                        # Tauri v2 桌面端壳（navigation/env_path/health/sidecar）
 ├── src/
-│   ├── app/                          # App Router 页面（/, /instances, /presets, /studio, /llm）与 API 路由
-│   ├── components/                   # 控制台、创作工坊与 LLM 网关前端组件
+│   ├── app/                          # App Router 页面（/, /instances, /presets, /studio, /director, /llm）与 API 路由
+│   ├── components/                   # 控制台、模板、创作工坊、导演工作台与 LLM 网关模块化组件
 │   ├── lib/
-│   │   ├── deployments/              # GPU 自适应部署脚本与 Notebook 生成器
+│   │   ├── deployments/              # GPU 自适应部署脚本与 Notebook 生成器（含共享 helpers）
 │   │   ├── schemas/                  # 前后端共享 Zod 校验契约
 │   │   └── studio/                   # 多模态创作工坊插件注册表与 ComfyUI 工作流构建器
 │   └── server/
 │       ├── colab/                    # Colab CLI 二进制探测、子进程执行、脱敏与解析器（real / mock）
 │       ├── config/                   # 环境变量解析、自定义 CLI 路径存储与 Origin 校验
+│       ├── director/                 # 本地视频项目扫描、Blender GLB 转换、MCP 与 Flow 续拍
+│       ├── fs/                       # 串行化原子 JSON/文件写入底座
+│       ├── http/                     # 回环/SSRF URL 守卫、Range 206 流式输出与统一响应
 │       ├── llm/                      # llama-server 部署编排与本地 OpenAI API SSH 隧道管理
 │       ├── presets/                  # 原子化 JSON 预设存储与内置部署模板
+│       ├── runtime/                  # 共享回环探活、SSH 隧道、Drive 挂载与部署切换协调器
 │       └── studio/                   # ComfyUI 客户端、SSH 隧道、Drive 挂载、任务调度与资产存储
 └── tests/                            # 单元测试、API 路由测试与 CLI 输出夹具
 ```
