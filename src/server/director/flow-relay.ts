@@ -22,15 +22,22 @@ import {
 } from '@/lib/schemas/director';
 import { ColabAdapterError } from '@/server/colab/errors';
 import { redactSensitiveText } from '@/server/colab/redactor';
+import { writeFileAtomic } from '@/server/fs/atomic-json-store';
+import { fetchWithSafeRedirects } from '@/server/http/url-guard';
 import { runLlmChatCompletion } from '@/server/llm/runtime-orchestrator';
-import { getAssetWithAbsolutePath } from '@/server/studio/asset-store';
+import {
+  getAssetWithAbsolutePath,
+  MAX_IMAGE_UPLOAD_BYTES,
+  MAX_VIDEO_UPLOAD_BYTES,
+} from '@/server/studio/asset-store';
+import { detectMediaFormat } from '@/server/studio/media-sniff';
 import { buildProjectFileUrl, scanDirectorProject } from './project-scanner';
 import {
   getDirectorDataDir,
   getRegisteredProject,
   resolveProjectRoot,
   resolveSafeExistingProjectPath,
-  resolveSafeProjectPath,
+  resolveSafeWritableProjectPath,
 } from './project-store';
 
 const execFileAsync = promisify(execFile);
@@ -243,7 +250,7 @@ export async function importDownloadToProjectDaily(
   const prefix = sanitizePrefix(shotId || 'flow');
   const destName = `${prefix}_flow_${stamp}_${randomUUID().slice(0, 6)}${ext}`;
   const relPath = `05_outputs/dailies/${destName}`;
-  const absDest = resolveSafeProjectPath(projectRoot, relPath);
+  const absDest = await resolveSafeWritableProjectPath(projectRoot, relPath);
 
   await fs.mkdir(path.dirname(absDest), { recursive: true });
   await fs.copyFile(realSrc, absDest);
@@ -264,47 +271,9 @@ export async function importDownloadToProjectDaily(
 function detectUploadMediaFormat(
   buffer: Buffer,
 ): { ext: string; kind: 'video' | 'image' } | null {
-  if (buffer.length >= 8) {
-    if (
-      buffer[0] === 0x89 &&
-      buffer[1] === 0x50 &&
-      buffer[2] === 0x4e &&
-      buffer[3] === 0x47 &&
-      buffer[4] === 0x0d &&
-      buffer[5] === 0x0a &&
-      buffer[6] === 0x1a &&
-      buffer[7] === 0x0a
-    ) {
-      return { ext: '.png', kind: 'image' };
-    }
-    if (buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) {
-      return { ext: '.jpg', kind: 'image' };
-    }
-    if (
-      buffer.length >= 12 &&
-      buffer.subarray(0, 4).toString('ascii') === 'RIFF' &&
-      buffer.subarray(8, 12).toString('ascii') === 'WEBP'
-    ) {
-      return { ext: '.webp', kind: 'image' };
-    }
-  }
-  if (
-    buffer.length >= 12 &&
-    buffer.subarray(4, 8).toString('ascii') === 'ftyp'
-  ) {
-    const brand = buffer.subarray(8, 12).toString('ascii').toLowerCase();
-    return { ext: brand.startsWith('qt') ? '.mov' : '.mp4', kind: 'video' };
-  }
-  if (
-    buffer.length >= 4 &&
-    buffer[0] === 0x1a &&
-    buffer[1] === 0x45 &&
-    buffer[2] === 0xdf &&
-    buffer[3] === 0xa3
-  ) {
-    return { ext: '.webm', kind: 'video' };
-  }
-  return null;
+  const detected = detectMediaFormat(buffer);
+  if (!detected) return null;
+  return { ext: `.${detected.ext}`, kind: detected.kind };
 }
 
 export async function importBufferToProjectDaily(
@@ -317,6 +286,12 @@ export async function importBufferToProjectDaily(
   if (buffer.length === 0) {
     throw new ColabAdapterError('INVALID_INPUT', '上传文件不能为空');
   }
+  if (buffer.length > MAX_VIDEO_UPLOAD_BYTES) {
+    throw new ColabAdapterError(
+      'INVALID_INPUT',
+      `上传文件大小不能超过 ${Math.round(MAX_VIDEO_UPLOAD_BYTES / (1024 * 1024))} MB`,
+    );
+  }
   const detected = detectUploadMediaFormat(buffer);
   if (!detected) {
     throw new ColabAdapterError(
@@ -324,15 +299,20 @@ export async function importBufferToProjectDaily(
       '仅支持有效的 PNG/JPEG/WebP 图片或 MP4/MOV/WebM 视频文件',
     );
   }
+  if (detected.kind === 'image' && buffer.length > MAX_IMAGE_UPLOAD_BYTES) {
+    throw new ColabAdapterError(
+      'INVALID_INPUT',
+      `上传图片大小不能超过 ${Math.round(MAX_IMAGE_UPLOAD_BYTES / (1024 * 1024))} MB`,
+    );
+  }
   const projectRoot = await resolveProjectRoot(projectId, dataDir);
   const stamp = new Date().toISOString().replace(/[-:T.Z]/g, '').slice(0, 14);
   const prefix = sanitizePrefix(shotId || 'flow');
   const destName = `${prefix}_flow_${stamp}_${randomUUID().slice(0, 6)}${detected.ext}`;
   const relPath = `05_outputs/dailies/${destName}`;
-  const absDest = resolveSafeProjectPath(projectRoot, relPath);
+  const absDest = await resolveSafeWritableProjectPath(projectRoot, relPath);
 
-  await fs.mkdir(path.dirname(absDest), { recursive: true });
-  await fs.writeFile(absDest, buffer, { mode: 0o644 });
+  await writeFileAtomic(absDest, buffer, { mode: 0o644 });
   const stat = await fs.stat(absDest);
 
   return {
@@ -602,20 +582,24 @@ export async function generateStoryContinuation(
     headers.Authorization = `Bearer ${cfg.apiKey}`;
   }
 
-  const response = await fetch(endpoint, {
-    method: 'POST',
-    headers,
-    body: JSON.stringify({
-      model: cfg.model || 'gemini-2.5-flash',
-      messages: [
-        { role: 'system', content: systemPrompt },
-        { role: 'user', content: userContent },
-      ],
-      temperature: 0.7,
-      max_tokens: 2048,
-    }),
-    signal: AbortSignal.timeout(120_000),
-  });
+  const response = await fetchWithSafeRedirects(
+    endpoint,
+    {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        model: cfg.model || 'gemini-2.5-flash',
+        messages: [
+          { role: 'system', content: systemPrompt },
+          { role: 'user', content: userContent },
+        ],
+        temperature: 0.7,
+        max_tokens: 2048,
+      }),
+      signal: AbortSignal.timeout(120_000),
+    },
+    { allowLoopback: true },
+  );
 
   if (!response.ok) {
     const errText = await response.text().catch(() => '');

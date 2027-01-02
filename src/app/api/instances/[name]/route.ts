@@ -91,7 +91,21 @@ export async function DELETE(
       );
     }
 
-    await getColabAdapter().stopInstance(validName.data);
+    try {
+      await getColabAdapter().stopInstance(validName.data);
+    } catch (err) {
+      // Even if remote session already expired, tear down local tunnels/prepare tasks.
+      if (
+        err &&
+        typeof err === 'object' &&
+        'code' in err &&
+        (err as { code?: string }).code === 'SESSION_NOT_FOUND'
+      ) {
+        cleanupSessionStudioResources(validName.data);
+        cleanupSessionLlmResources(validName.data);
+      }
+      throw err;
+    }
     cleanupSessionStudioResources(validName.data);
     cleanupSessionLlmResources(validName.data);
     return okJson({ stopped: true, target: validName.data });

@@ -23,7 +23,7 @@ import {
 import { useConsole } from '@/components/console-provider';
 import { AdoptInstanceModal } from '@/components/instances/adopt-instance-modal';
 import { InstanceDetailModal } from '@/components/instances/instance-detail-modal';
-import { formatHardwareLabel } from '@/components/instances/launch-instance-modal';
+import { formatHardwareLabel } from '@/lib/instance-format';
 import { ApiClientError, apiRequest } from '@/lib/api-client';
 import type { AuthGcpResponse } from '@/lib/schemas/auth';
 import type { ColabInstance } from '@/lib/schemas/instance';

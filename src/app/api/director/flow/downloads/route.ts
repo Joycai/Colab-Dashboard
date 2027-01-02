@@ -31,6 +31,11 @@ export async function GET() {
   }
 }
 
+const multipartMetaSchema = z.object({
+  projectId: z.string().trim().min(8, '无效的 projectId').max(64),
+  shotId: z.string().trim().max(120).optional(),
+});
+
 export async function POST(request: Request) {
   const originError = guardSameOrigin(request);
   if (originError) return originError;
@@ -40,10 +45,18 @@ export async function POST(request: Request) {
     if (contentType.includes('multipart/form-data')) {
       const formData = await request.formData();
       const rawFile = formData.get('file');
-      const projectId = String(formData.get('projectId') ?? '').trim();
-      const shotId = String(formData.get('shotId') ?? '').trim() || undefined;
-      if (!projectId) {
-        return errorJson('INVALID_INPUT', '缺少 projectId', 400);
+      const rawProjectId = String(formData.get('projectId') ?? '').trim();
+      const rawShotId = String(formData.get('shotId') ?? '').trim() || undefined;
+      const meta = multipartMetaSchema.safeParse({
+        projectId: rawProjectId,
+        shotId: rawShotId,
+      });
+      if (!meta.success) {
+        return errorJson(
+          'INVALID_INPUT',
+          meta.error.issues[0]?.message ?? '无效的导入参数',
+          400,
+        );
       }
       if (!rawFile || !(rawFile instanceof Blob)) {
         return errorJson('INVALID_INPUT', '请通过 file 字段上传视频或图片文件', 400);
@@ -57,10 +70,10 @@ export async function POST(request: Request) {
           : 'flow_clip.mp4';
       const buf = Buffer.from(await rawFile.arrayBuffer());
       const saved = await importBufferToProjectDaily(
-        projectId,
+        meta.data.projectId,
         buf,
         filename,
-        shotId,
+        meta.data.shotId,
       );
       return okJson(saved, 201);
     }

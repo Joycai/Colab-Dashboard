@@ -10,6 +10,7 @@ import {
   UserCheck,
   UserX,
 } from 'lucide-react';
+import { countActiveInstances } from '@/lib/instance-format';
 import { useConsole } from '@/components/console-provider';
 
 const PAGE_META: Record<string, { title: string; subtitle: string }> = {
@@ -55,10 +56,11 @@ export function Topbar() {
 
   const meta = PAGE_META[pathname] ?? PAGE_META['/'];
   const isMock = cliStatus?.mode === 'mock';
+  const visibleActiveCount = countActiveInstances(instances);
   const activeCount: number | null =
     authStatus?.status === 'authenticated'
-      ? instances.length > 0
-        ? instances.length
+      ? visibleActiveCount > 0
+        ? visibleActiveCount
         : (usage?.activeAssignments ?? 0)
       : null;
 

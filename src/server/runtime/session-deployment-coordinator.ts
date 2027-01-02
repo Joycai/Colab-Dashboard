@@ -9,6 +9,7 @@ export type DeploymentCancelHandler = (
 
 interface CoordinatorGlobalStore {
   handlers: Map<DeploymentDomain, DeploymentCancelHandler>;
+  tunnelClosers: Map<DeploymentDomain, (sessionName: string) => void>;
 }
 
 const globalForCoordinator = globalThis as typeof globalThis & {
@@ -19,6 +20,7 @@ function getCoordinatorStore(): CoordinatorGlobalStore {
   if (!globalForCoordinator.__colabDashboardDeploymentCoordinator) {
     globalForCoordinator.__colabDashboardDeploymentCoordinator = {
       handlers: new Map(),
+      tunnelClosers: new Map(),
     };
   }
   return globalForCoordinator.__colabDashboardDeploymentCoordinator;
@@ -29,6 +31,18 @@ export function registerDeploymentCancelHandler(
   handler: DeploymentCancelHandler,
 ): void {
   getCoordinatorStore().handlers.set(domain, handler);
+}
+
+/**
+ * Registers a domain tunnel closer directly when a tunnel is opened, ensuring
+ * cross-domain cancellation always tears down active tunnels even if the
+ * domain's full orchestrator module was never loaded.
+ */
+export function registerDomainTunnelCloser(
+  domain: DeploymentDomain,
+  closer: (sessionName: string) => void,
+): void {
+  getCoordinatorStore().tunnelClosers.set(domain, closer);
 }
 
 /**
@@ -46,6 +60,14 @@ export function cancelOtherDeploymentsForSession(
       handler(sessionName, { closeTunnel: true });
     } catch {
       // ignore cross-domain cleanup error so new deployment can proceed
+    }
+  }
+  for (const [domain, closer] of store.tunnelClosers.entries()) {
+    if (domain === activeDomain) continue;
+    try {
+      closer(sessionName);
+    } catch {
+      // ignore cross-domain tunnel cleanup error
     }
   }
 }

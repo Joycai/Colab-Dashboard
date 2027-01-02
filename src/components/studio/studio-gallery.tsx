@@ -39,6 +39,7 @@ export function StudioGallery({
   const { notify } = useConsole();
   const [filter, setFilter] = useState<'all' | StudioModality>('all');
   const [busyJobId, setBusyJobId] = useState<string | null>(null);
+  const [confirmDeleteJobId, setConfirmDeleteJobId] = useState<string | null>(null);
 
   const activeJobs = jobs.filter((job) => ACTIVE_STATUSES.has(job.status));
   const archivedJobs = jobs.filter((job) => !ACTIVE_STATUSES.has(job.status));
@@ -71,6 +72,7 @@ export function StudioGallery({
       await apiRequest(`/api/studio/jobs/${jobId}?mode=remove`, {
         method: 'DELETE',
       });
+      setConfirmDeleteJobId(null);
       await onRefreshJobs();
       notify({ type: 'success', message: '已删除该本地生成记录及输出文件。' });
     } catch (err) {
@@ -333,15 +335,36 @@ export function StudioGallery({
                         </a>
                       )}
 
-                      <button
-                        type="button"
-                        disabled={busyJobId === job.id}
-                        onClick={() => void handleDelete(job.id)}
-                        className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-[11px] font-medium text-rose-700 hover:bg-rose-100 disabled:opacity-50"
-                      >
-                        <Trash2 className="h-3 w-3" />
-                        <span>删除</span>
-                      </button>
+                      {confirmDeleteJobId === job.id ? (
+                        <div className="inline-flex items-center gap-1">
+                          <button
+                            type="button"
+                            disabled={busyJobId === job.id}
+                            onClick={() => void handleDelete(job.id)}
+                            className="inline-flex items-center gap-1 rounded-lg bg-rose-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-rose-700 disabled:opacity-50"
+                          >
+                            <span>确认删除</span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busyJobId === job.id}
+                            onClick={() => setConfirmDeleteJobId(null)}
+                            className="inline-flex items-center rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-600 hover:bg-slate-50 disabled:opacity-50"
+                          >
+                            取消
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={busyJobId === job.id}
+                          onClick={() => setConfirmDeleteJobId(job.id)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-[11px] font-medium text-rose-700 hover:bg-rose-100 disabled:opacity-50"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                          <span>删除</span>
+                        </button>
+                      )}
                     </div>
                   </div>
                 </article>

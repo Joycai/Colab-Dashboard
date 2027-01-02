@@ -236,6 +236,28 @@ function main() {
     copyDereferenced(PUBLIC_SRC, publicDest, isWindows);
   }
 
+  // Documented macOS preload loaded via `node --require sidecar-preload.cjs server.js`
+  // so Next.js cannot mutate `process.title` (which confuses LaunchServices) while
+  // keeping `require.main === module` intact in standalone server.js.
+  const preloadDest = path.join(STANDALONE_DEST, 'sidecar-preload.cjs');
+  const preloadSource = `'use strict';
+if (process.platform === 'darwin') {
+  try {
+    Object.defineProperty(process, 'title', {
+      configurable: true,
+      enumerable: true,
+      get() {
+        return 'node';
+      },
+      set() {},
+    });
+  } catch {
+    // ignore if runtime already locked process.title
+  }
+}
+`;
+  fs.writeFileSync(preloadDest, preloadSource, { encoding: 'utf8', mode: 0o644 });
+
   assertNoSymlinks(STANDALONE_DEST);
   const requiredPkgs = [
     path.join(STANDALONE_DEST, 'node_modules', 'next', 'package.json'),
@@ -250,6 +272,21 @@ function main() {
   const nodeBinSrc = process.env.COLAB_DESKTOP_NODE_BIN?.trim() || process.execPath;
   if (!fs.existsSync(nodeBinSrc)) {
     throw new Error(`Node sidecar binary not found at: ${nodeBinSrc}`);
+  }
+
+  const expectedArch = triple.startsWith('aarch64')
+    ? 'arm64'
+    : triple.startsWith('x86_64')
+      ? 'x64'
+      : null;
+  if (
+    !process.env.COLAB_DESKTOP_NODE_BIN?.trim() &&
+    expectedArch &&
+    process.arch !== expectedArch
+  ) {
+    throw new Error(
+      `Cross-target Node sidecar mismatch: host arch is ${process.arch} but target triple is ${triple}. Set COLAB_DESKTOP_NODE_BIN to the matching Node binary.`,
+    );
   }
 
   const nodeBinName = `node-${triple}${isWindows ? '.exe' : ''}`;

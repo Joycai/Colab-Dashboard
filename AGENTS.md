@@ -31,7 +31,10 @@
 - `src/components/`：按功能域划分的 React UI 组件（CLI 状态、认证面板、算力卡片、运行实例列表、预设与 MiniMax-H3 / MiniMax-H3-Image / Qwen-Image-Edit-2511 / HF GGUF LLM 部署模板工作台、`studio/` 多模态视频、生图与换人换装一致性工作台、`director/` 本地视频项目导演工作台与 Three.js 3D 预演台、`llm/` OpenAI API 网关控制台）。
 - `src/server/colab/`：Google Colab CLI 二进制探测、子进程执行、输出脱敏与解析适配器（`real` / `mock`）。
 - `src/server/presets/`：本地预配置实例模板的原子化 JSON 持久化存储（含内置 `MiniMax-H3`、`MiniMax-H3-Image`、`Qwen-Image-Edit-2511`、`HF GGUF LLM`、`Gemma 4 31B Abliterated`、`Gemma 4 26B-A4B MoE` 与 `Gemma 4 26B-A4B Heretic` 创意写作部署模板增量播种）。
-- `src/server/studio/`：多模态创作工坊服务端底座（`.local-data/studio/` 资产与任务存储、受管 `127.0.0.1` SSH 隧道、交互式 `colab drivemount`、一键部署编排、ComfyUI 客户端、任务调度与 Mock 引擎）。
+- `src/server/runtime/`：跨领域共享运行时底座（统一回环端口/探活 `loopback.ts`、受管 SSH 隧道 `ssh-tunnel.ts`、交互式 `colab drivemount` `drive-mount-manager.ts` 与跨领域部署切换协调器 `session-deployment-coordinator.ts`）。
+- `src/server/http/`：HTTP 安全与响应底座（SSRF / 回环 URL 守卫 `url-guard.ts`、支持 HTTP Range 206 的文件流式输出 `file-stream.ts` 与统一响应/同源校验 `response.ts`）。
+- `src/server/fs/`：跨 HMR / 多分块的 `globalThis` 串行化原子 JSON/文件写入底座（`atomic-json-store.ts`）。
+- `src/server/studio/`：多模态创作工坊服务端底座（`.local-data/studio/` 资产与任务存储、魔数探测 `media-sniff.ts`、受管 `127.0.0.1` SSH 隧道、一键部署编排、ComfyUI 客户端、任务调度与 Mock 引擎）。
 - `src/server/director/`：视频导演工作台服务端底座（本地 video_project 工作区注册与受限路径扫描、Blender `.blend` → GLB 隔离缓存转换、Stdio/Streamable-HTTP/SSE MCP 客户端与 0600 脱敏配置存储）。
 - `src/server/llm/`：HF GGUF LLM 服务端托管网关（`llama-server` CUDA 一键部署编排、受管 `127.0.0.1:<port>/v1` SSH 隧道、`/health` 与 `/v1/models` 探测、对话冒烟测试）。
 - `src/server/config/`：服务端环境变量解析、自定义 CLI 路径配置与 Origin 安全校验。
@@ -65,6 +68,7 @@
 - `pnpm lint` — 执行 ESLint 检查
 - `pnpm typecheck` — 执行 `tsc --noEmit` 类型检查
 - `pnpm test` — 运行 Vitest 单元测试与契约夹具测试
+- `pnpm test:rust` — 运行 Tauri 桌面端 Rust 单元测试（`cargo test --manifest-path src-tauri/Cargo.toml`）
 - `pnpm build` — 构建生产版本并校验 App Router 编译
 
 ## 子系统文档导航

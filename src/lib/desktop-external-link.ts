@@ -1,4 +1,4 @@
-import { apiRequest } from '@/lib/api-client';
+import { ApiClientError, apiRequest } from '@/lib/api-client';
 
 interface TauriInternalsLike {
   invoke?: (cmd: string, args?: Record<string, unknown>) => Promise<unknown>;
@@ -10,7 +10,7 @@ export function isTauriDesktopRuntime(): boolean {
 
 export function validateClientExternalUrl(rawUrl: string): string {
   const trimmed = rawUrl.trim();
-  const parsed = new URL(trimmed, typeof window !== 'undefined' ? window.location.href : undefined);
+  const parsed = new URL(trimmed);
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
     throw new Error(`仅支持在系统浏览器中打开 http/https 链接（当前协议：${parsed.protocol}）`);
   }
@@ -28,6 +28,15 @@ export async function openExternalUrlInDesktop(rawUrl: string): Promise<void> {
     });
     return;
   } catch (err) {
+    // Do not bypass intentional 400/403 server-side security rejections via IPC fallback.
+    if (
+      err instanceof ApiClientError &&
+      err.status >= 400 &&
+      err.status < 500 &&
+      err.status !== 404
+    ) {
+      throw err;
+    }
     hostError = err;
   }
 

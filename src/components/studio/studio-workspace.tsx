@@ -119,7 +119,9 @@ export function StudioWorkspace() {
     }
   }, []);
 
+  const runtimeSeqRef = useRef(0);
   const refreshRuntime = useCallback(async (session?: string | null) => {
+    const seq = ++runtimeSeqRef.current;
     try {
       const target = session === undefined ? preferredSession : session;
       const query = target
@@ -128,6 +130,7 @@ export function StudioWorkspace() {
       const res = await apiRequest<StudioRuntimeSnapshot>(
         `/api/studio/runtime${query}`,
       );
+      if (seq !== runtimeSeqRef.current) return;
       setRuntime(res);
     } catch {
       // ignore transient poll errors
@@ -158,6 +161,7 @@ export function StudioWorkspace() {
       return;
     }
     const timer = setInterval(() => {
+      if (document.hidden) return;
       void refreshRuntime(preferredSession);
     }, 2_000);
     return () => clearInterval(timer);

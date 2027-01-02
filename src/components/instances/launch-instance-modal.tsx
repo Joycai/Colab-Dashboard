@@ -77,13 +77,9 @@ function suggestSessionName(prefix?: string): string {
   return `${safePrefix.slice(0, 58)}-${randomSuffix}`;
 }
 
-export function formatHardwareLabel(item: {
-  acceleratorType: AcceleratorType;
-  acceleratorModel: string | null;
-}): string {
-  if (item.acceleratorType === 'cpu') return 'CPU';
-  return `${item.acceleratorType.toUpperCase()} · ${item.acceleratorModel ?? ''}`;
-}
+import { formatHardwareLabel } from '@/lib/instance-format';
+
+export { formatHardwareLabel };
 
 export function LaunchInstanceModal() {
   const {
@@ -298,6 +294,9 @@ export function LaunchInstanceModal() {
     <dialog
       ref={dialogRef}
       aria-labelledby="launch-instance-title"
+      onCancel={(e) => {
+        if (submitting) e.preventDefault();
+      }}
       onClose={() => {
         if (dialogRef.current) dialogRef.current.returnValue = '';
         if (!submitting) closeLaunchModal();

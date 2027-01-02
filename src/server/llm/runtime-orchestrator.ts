@@ -3,7 +3,9 @@ import { type ChildProcess, spawn } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { StringDecoder } from 'node:string_decoder';
 import { generateHfGgufLlmPythonScript } from '@/lib/deployments/hf-gguf-llm';
+import { SESSION_NAME_REGEX } from '@/lib/schemas/common';
 import {
   DEFAULT_HF_GGUF_LLM_DEPLOYMENT,
   type HfGgufLlmDeploymentConfig,
@@ -20,6 +22,7 @@ import { locateColabBinary } from '@/server/colab/locator';
 import { redactSensitiveText } from '@/server/colab/redactor';
 import { getServerEnv } from '@/server/config/env';
 import { readSettings } from '@/server/config/settings-store';
+import { assertLoopbackHttpUrl } from '@/server/http/url-guard';
 import { registerProcessCleanup } from '@/server/process/cleanup';
 import {
   cancelOtherDeploymentsForSession,
@@ -28,7 +31,7 @@ import {
 import {
   isSessionDriveMounted,
   markSessionDriveMounted,
-} from '@/server/studio/drive-mount-manager';
+} from '@/server/runtime/drive-mount-manager';
 import {
   closeLlmTunnel,
   ensureLlmTunnel,
@@ -71,16 +74,16 @@ function getLlmRuntimeStore(): LlmRuntimeGlobalStore {
     globalForLlmRuntime.__colabDashboardLlmRuntime = {
       prepares: new Map(),
     };
+    registerProcessCleanup('llm-prepares', () => {
+      const store = globalForLlmRuntime.__colabDashboardLlmRuntime;
+      if (!store) return;
+      for (const prep of store.prepares.values()) {
+        prep.settled = true;
+        terminatePrepareState(prep);
+      }
+      store.prepares.clear();
+    });
   }
-  registerProcessCleanup('llm-prepares', () => {
-    const store = globalForLlmRuntime.__colabDashboardLlmRuntime;
-    if (!store) return;
-    for (const prep of store.prepares.values()) {
-      prep.settled = true;
-      terminatePrepareState(prep);
-    }
-    store.prepares.clear();
-  });
   return globalForLlmRuntime.__colabDashboardLlmRuntime;
 }
 
@@ -231,6 +234,9 @@ export async function cancelPrepareLlmRuntime(
   sessionName: string,
   options?: { closeTunnel?: boolean },
 ): Promise<LlmRuntimeSnapshot> {
+  if (!SESSION_NAME_REGEX.test(sessionName)) {
+    throw new ColabAdapterError('INVALID_INPUT', '非法的实例会话名称');
+  }
   cancelPrepareLlmRuntimeInternal(sessionName, options);
   return getLlmRuntimeSnapshot(sessionName);
 }
@@ -238,6 +244,9 @@ export async function cancelPrepareLlmRuntime(
 export async function startPrepareLlmRuntime(
   input: LlmRuntimePrepareRequest,
 ): Promise<LlmRuntimeSnapshot> {
+  if (!SESSION_NAME_REGEX.test(input.sessionName)) {
+    throw new ColabAdapterError('INVALID_INPUT', '非法的实例会话名称');
+  }
   const envCfg = getServerEnv();
   const store = getLlmRuntimeStore();
 
@@ -501,14 +510,34 @@ export async function startPrepareLlmRuntime(
     }
   };
 
+  const stdoutDecoder = new StringDecoder('utf8');
+  const stderrDecoder = new StringDecoder('utf8');
+  let stdoutLineBuf = '';
+  let stderrLineBuf = '';
+
+  const flushStream = (decoded: string, isStdout: boolean, flushAll = false) => {
+    let buffer = (isStdout ? stdoutLineBuf : stderrLineBuf) + decoded;
+    const parts = buffer.split(/\r?\n/);
+    buffer = flushAll ? '' : (parts.pop() ?? '');
+    if (isStdout) {
+      stdoutLineBuf = buffer;
+    } else {
+      stderrLineBuf = buffer;
+    }
+    const complete = parts.filter(Boolean).join('\n');
+    if (complete) {
+      appendLogLines(state, complete);
+    }
+  };
+
   child.stdout?.on('data', (chunk: Buffer) => {
     if (!isCurrent()) return;
-    appendLogLines(state, chunk.toString('utf8'));
+    flushStream(stdoutDecoder.write(chunk), true);
   });
 
   child.stderr?.on('data', (chunk: Buffer) => {
     if (!isCurrent()) return;
-    appendLogLines(state, chunk.toString('utf8'));
+    flushStream(stderrDecoder.write(chunk), false);
   });
 
   child.on('error', (err) => {
@@ -523,12 +552,17 @@ export async function startPrepareLlmRuntime(
   child.on('exit', (code) => {
     if (state.settled || !isCurrent()) return;
     state.exitSettleTimer = setTimeout(() => {
+      if (!isCurrent()) return;
+      flushStream(stdoutDecoder.end(), true, true);
+      flushStream(stderrDecoder.end(), false, true);
       finalizeClose(code);
     }, 1_500);
     state.exitSettleTimer.unref();
   });
 
   child.on('close', (code) => {
+    flushStream(stdoutDecoder.end(), true, true);
+    flushStream(stderrDecoder.end(), false, true);
     finalizeClose(code);
   });
 
@@ -674,7 +708,8 @@ export async function runLlmChatCompletion(
   const startedAt = Date.now();
   let resp: Response;
   try {
-    resp = await fetch(`${tunnel.baseUrl}/chat/completions`, {
+    const safeBase = assertLoopbackHttpUrl(tunnel.baseUrl).toString().replace(/\/+$/, '');
+    resp = await fetch(`${safeBase}/chat/completions`, {
       method: 'POST',
       headers,
       body: JSON.stringify({

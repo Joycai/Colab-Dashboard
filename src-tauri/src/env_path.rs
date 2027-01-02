@@ -1,0 +1,164 @@
+#[cfg(all(unix, not(debug_assertions)))]
+use std::io::Read;
+#[cfg(all(unix, not(debug_assertions)))]
+use std::path::Path;
+#[cfg(all(unix, not(debug_assertions)))]
+use std::process::{Command, Stdio};
+#[cfg(all(unix, not(debug_assertions)))]
+use std::thread;
+#[cfg(all(unix, not(debug_assertions)))]
+use std::time::{Duration, Instant};
+
+#[cfg(all(unix, not(debug_assertions)))]
+const PATH_START_MARKER: &str = "__COLAB_PATH_START__";
+#[cfg(all(unix, not(debug_assertions)))]
+const PATH_END_MARKER: &str = "__COLAB_PATH_END__";
+#[cfg(all(unix, not(debug_assertions)))]
+const SHELL_PROBE_TIMEOUT: Duration = Duration::from_secs(3);
+
+#[cfg(any(not(debug_assertions), test))]
+pub fn extract_delimited_path(raw: &str) -> Option<String> {
+    let start_marker = "__COLAB_PATH_START__";
+    let end_marker = "__COLAB_PATH_END__";
+    let start = raw.find(start_marker)? + start_marker.len();
+    let tail = &raw[start..];
+    let end = tail.find(end_marker)?;
+    let extracted = tail[..end].trim();
+    if extracted.is_empty() {
+        None
+    } else {
+        Some(extracted.to_string())
+    }
+}
+
+#[cfg(any(not(debug_assertions), test))]
+pub fn merge_unique_path_segments(segments: &[&str], sep: char) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    for raw in segments {
+        for seg in raw.split(sep) {
+            if !seg.is_empty() && !parts.iter().any(|p| p == seg) {
+                parts.push(seg.to_string());
+            }
+        }
+    }
+    parts.join(&sep.to_string())
+}
+
+#[cfg(all(unix, not(debug_assertions)))]
+fn colab_exists_in_path(path_value: &str) -> bool {
+    for dir in path_value.split(':') {
+        if dir.is_empty() {
+            continue;
+        }
+        let candidate = Path::new(dir).join("colab");
+        if candidate.is_file() {
+            return true;
+        }
+    }
+    false
+}
+
+#[cfg(all(unix, not(debug_assertions)))]
+fn probe_login_shell_path() -> Option<String> {
+    let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".to_string());
+    let script = format!("printf '%s%s%s' '{PATH_START_MARKER}' \"$PATH\" '{PATH_END_MARKER}'");
+
+    let mut child = Command::new(shell)
+        .args(["-lc", &script])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+
+    let mut stdout = child.stdout.take()?;
+    let reader = thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = stdout.read_to_end(&mut buf);
+        buf
+    });
+
+    let deadline = Instant::now() + SHELL_PROBE_TIMEOUT;
+    let exited_ok = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status.success(),
+            Ok(None) if Instant::now() < deadline => {
+                thread::sleep(Duration::from_millis(50));
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    };
+
+    if !exited_ok {
+        return None;
+    }
+    let bytes = reader.join().ok()?;
+    let text = String::from_utf8_lossy(&bytes);
+    extract_delimited_path(&text)
+}
+
+#[cfg(not(debug_assertions))]
+pub fn build_enriched_path() -> String {
+    let sep = if cfg!(windows) { ';' } else { ':' };
+    let current = std::env::var("PATH").unwrap_or_default();
+    let mut sources: Vec<String> = Vec::new();
+
+    #[cfg(unix)]
+    {
+        if !colab_exists_in_path(&current) {
+            if let Some(shell_path) = probe_login_shell_path() {
+                sources.push(shell_path);
+            }
+        }
+    }
+
+    if !current.is_empty() {
+        sources.push(current);
+    }
+
+    #[cfg(unix)]
+    {
+        let mut extras = vec![
+            "/opt/homebrew/bin".to_string(),
+            "/usr/local/bin".to_string(),
+            "/usr/bin".to_string(),
+            "/bin".to_string(),
+        ];
+        if let Ok(home) = std::env::var("HOME") {
+            extras.insert(0, format!("{home}/.local/bin"));
+            extras.push(format!("{home}/.cargo/bin"));
+        }
+        sources.push(extras.join(":"));
+    }
+
+    let refs: Vec<&str> = sources.iter().map(String::as_str).collect();
+    merge_unique_path_segments(&refs, sep)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extracts_delimited_shell_path_ignoring_motd() {
+        let noisy = "Welcome to zsh!\n__COLAB_PATH_START__/opt/homebrew/bin:/usr/bin__COLAB_PATH_END__\nbye";
+        assert_eq!(
+            extract_delimited_path(noisy),
+            Some("/opt/homebrew/bin:/usr/bin".to_string())
+        );
+        assert_eq!(extract_delimited_path("no markers here"), None);
+    }
+
+    #[test]
+    fn merges_and_deduplicates_path_segments() {
+        let merged = merge_unique_path_segments(
+            &["/opt/homebrew/bin:/usr/bin", "/usr/bin:/usr/local/bin::/bin"],
+            ':',
+        );
+        assert_eq!(merged, "/opt/homebrew/bin:/usr/bin:/usr/local/bin:/bin");
+    }
+}

@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, RefreshCw, Trash2 } from 'lucide-react';
 import { useConsole } from '@/components/console-provider';
 import { ApiClientError, apiRequest } from '@/lib/api-client';
-import { formatHardwareLabel } from './launch-instance-modal';
+import { formatHardwareLabel } from '@/lib/instance-format';
 
 export function StopInstanceModal() {
   const {
@@ -68,6 +68,9 @@ export function StopInstanceModal() {
     <dialog
       ref={dialogRef}
       aria-labelledby="stop-instance-title"
+      onCancel={(e) => {
+        if (submitting) e.preventDefault();
+      }}
       onClose={() => {
         if (dialogRef.current) dialogRef.current.returnValue = '';
         if (!submitting) closeStopModal();

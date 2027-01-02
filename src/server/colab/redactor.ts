@@ -18,14 +18,15 @@ export function redactSensitiveText(input: string): string {
 
   let text = stripAnsi(input);
 
-  // Authorization / Cookie / X-Goog-Colab-Token / API key headers
+  // Authorization / Cookie / X-Goog-Colab-Token / API key headers (including quoted Python/JSON dict keys)
   text = text.replace(
-    /\b(Authorization|Cookie|Set-Cookie|X-Goog-Colab-Token|X-Api-Key|Api-Key)\s*:\s*[^\r\n]+/gi,
-    '$1: [REDACTED]',
+    /(['"]?)\b(Authorization|Cookie|Set-Cookie|X-Goog-Colab-Token|X-Api-Key|Api-Key)\b\1\s*:\s*[^\r\n]+/gi,
+    '$1$2$1: [REDACTED]',
   );
 
-  // Bearer tokens
+  // Bearer and Basic auth credentials
   text = text.replace(/\bBearer\s+[A-Za-z0-9._~+/=-]+/gi, 'Bearer [REDACTED]');
+  text = text.replace(/\bBasic\s+[A-Za-z0-9+/=]{8,}/gi, 'Basic [REDACTED]');
 
   // Google OAuth access tokens (ya29.*), refresh tokens (1//*), and Gemini API keys (AIza...)
   text = text.replace(/\bya29\.[A-Za-z0-9._-]{8,}/g, '[REDACTED_GOOGLE_TOKEN]');
@@ -45,22 +46,51 @@ export function redactSensitiveText(input: string): string {
   );
 
   // Query parameters or key=value pairs carrying secrets or auth codes
+  // Keep benign phrases like `exit code=1` unredacted.
   text = text.replace(
-    /\b(access_token|refresh_token|id_token|client_secret|oauth_token|token|code|key)=([^&\s"']+)/gi,
+    /\b(access_token|refresh_token|id_token|client_secret|oauth_token|auth_code|oauth_code|api_key|secret_key|token)=([^&\s"']+)/gi,
     '$1=[REDACTED]',
   );
-
-  // JSON secret fields
   text = text.replace(
-    /"(access_token|refresh_token|id_token|client_secret|oauth_token|token|code)"\s*:\s*"[^"]*"/gi,
+    /([?&])(code|key)=([^&\s"']+)/gi,
+    '$1$2=[REDACTED]',
+  );
+
+  // JSON secret fields (avoid generic "code" which is used for error codes)
+  text = text.replace(
+    /"(access_token|refresh_token|id_token|client_secret|oauth_token|token|auth_code|api_key|X-Goog-Colab-Token)"\s*:\s*"[^"]*"/gi,
     '"$1": "[REDACTED]"',
   );
 
   // Local credential file paths
   text = text.replace(
-    /[^\s"']*?(?:token\.json|application_default_credentials\.json|oauth_config\.json|colab-cli-oauth-config\.json)/gi,
+    /[^\s"']*?(?:token\.json|sessions\.json|application_default_credentials\.json|oauth_config\.json|colab-cli-oauth-config\.json)/gi,
     '[REDACTED_CREDENTIAL_PATH]',
   );
 
   return text;
+}
+
+/**
+ * Scrubs explicit secret values (length >= 6) before running pattern-based redaction.
+ */
+export function redactWithExtraSecrets(
+  input: string,
+  secrets: readonly (string | undefined | null)[],
+): string {
+  if (!input) {
+    return '';
+  }
+  let text = input;
+  const uniqueSecrets = Array.from(
+    new Set(
+      secrets
+        .filter((s): s is string => typeof s === 'string' && s.length >= 6)
+        .sort((a, b) => b.length - a.length),
+    ),
+  );
+  for (const secret of uniqueSecrets) {
+    text = text.split(secret).join('[REDACTED]');
+  }
+  return redactSensitiveText(text);
 }

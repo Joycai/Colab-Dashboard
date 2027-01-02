@@ -27,6 +27,7 @@ import type {
 import { ColabAdapterError } from '@/server/colab/errors';
 import { redactSensitiveText } from '@/server/colab/redactor';
 import { getServerEnv } from '@/server/config/env';
+import { registerProcessCleanup } from '@/server/process/cleanup';
 import {
   clearJobLiveProgress,
   createJobRecord,
@@ -69,6 +70,14 @@ function getJobsStore(): JobsGlobalStore {
     globalForJobs.__colabDashboardStudioJobs = {
       activeHandles: new Map(),
     };
+    registerProcessCleanup('studio-active-jobs', () => {
+      const store = globalForJobs.__colabDashboardStudioJobs;
+      if (!store) return;
+      for (const handle of store.activeHandles.values()) {
+        handle.controller.abort();
+      }
+      store.activeHandles.clear();
+    });
   }
   return globalForJobs.__colabDashboardStudioJobs;
 }
@@ -481,6 +490,8 @@ async function resolveRemoteQwenEditWeights(
   }
 }
 
+const MAX_CONSECUTIVE_POLL_ERRORS = 5;
+
 async function waitForComfyPromptCompletion(
   baseUrl: string,
   promptId: string,
@@ -489,23 +500,64 @@ async function waitForComfyPromptCompletion(
   signal: AbortSignal,
 ) {
   const deadline = Date.now() + 45 * 60 * 1000;
+  let consecutivePollErrors = 0;
   while (Date.now() < deadline) {
     if (signal.aborted) {
       await interruptComfyExecution(baseUrl);
       throw new Error('ABORTED');
     }
 
-    const history = await getComfyHistory(baseUrl, promptId);
-    if (history) {
-      const statusStr = history.status?.status_str;
-      if (statusStr === 'error') {
-        const msg = JSON.stringify(history.status ?? {});
-        throw new Error(`ComfyUI 执行失败: ${redactSensitiveText(msg).slice(0, 1200)}`);
+    let history: Awaited<ReturnType<typeof getComfyHistory>>;
+    let queue: Awaited<ReturnType<typeof getComfyQueue>>;
+    try {
+      history = await getComfyHistory(baseUrl, promptId);
+      if (history) {
+        consecutivePollErrors = 0;
+        const statusStr = history.status?.status_str;
+        if (statusStr === 'error') {
+          const msg = JSON.stringify(history.status ?? {});
+          throw new Error(`ComfyUI 执行失败: ${redactSensitiveText(msg).slice(0, 1200)}`);
+        }
+        return history;
       }
-      return history;
+      queue = await getComfyQueue(baseUrl);
+      consecutivePollErrors = 0;
+    } catch (pollErr) {
+      if (signal.aborted) {
+        await interruptComfyExecution(baseUrl);
+        throw new Error('ABORTED');
+      }
+      if (
+        pollErr instanceof Error &&
+        pollErr.message.startsWith('ComfyUI 执行失败:')
+      ) {
+        throw pollErr;
+      }
+      consecutivePollErrors += 1;
+      if (consecutivePollErrors >= MAX_CONSECUTIVE_POLL_ERRORS) {
+        throw pollErr;
+      }
+      const elapsedSec = Number(((Date.now() - startedAt) / 1000).toFixed(1));
+      setJobLiveProgress(jobId, {
+        elapsedSec,
+        progressText: `轮询 ComfyUI 短暂抖动（重试 ${consecutivePollErrors}/${MAX_CONSECUTIVE_POLL_ERRORS}）…`,
+        updatedAt: new Date().toISOString(),
+      });
+      await new Promise<void>((resolve, reject) => {
+        const onAbort = () => {
+          clearTimeout(timer);
+          reject(new Error('ABORTED'));
+        };
+        const timer = setTimeout(() => {
+          signal.removeEventListener('abort', onAbort);
+          resolve();
+        }, 2_500);
+        timer.unref();
+        signal.addEventListener('abort', onAbort, { once: true });
+      });
+      continue;
     }
 
-    const queue = await getComfyQueue(baseUrl);
     const elapsedSec = Number(((Date.now() - startedAt) / 1000).toFixed(1));
     const runningHere = queue.runningPromptIds.includes(promptId);
     setJobLiveProgress(jobId, {
@@ -806,6 +858,9 @@ async function executeRealStudioJob(
         request.params.width > 0 ? request.params.width : undefined;
       const resolvedHeight =
         request.params.height > 0 ? request.params.height : undefined;
+      if (handle.controller.signal.aborted) {
+        throw new Error('ABORTED');
+      }
       const saved = await saveOutputAsset(
         {
           jobId,
@@ -854,7 +909,7 @@ async function executeRealStudioJob(
           updatedAt: new Date().toISOString(),
         }),
         dataDir,
-      );
+      ).catch(() => undefined);
       return;
     }
 
@@ -871,7 +926,7 @@ async function executeRealStudioJob(
         updatedAt: new Date().toISOString(),
       }),
       dataDir,
-    );
+    ).catch(() => undefined);
   } finally {
     clearJobLiveProgress(jobId);
     getJobsStore().activeHandles.delete(jobId);

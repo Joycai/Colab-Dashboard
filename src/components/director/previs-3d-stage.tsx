@@ -36,6 +36,7 @@ interface OutlinerItem {
 }
 
 interface Previs3DStageProps {
+  active?: boolean;
   activeModel: ActivePrevisModel | null;
   cameras: BlenderCameraNote[];
   loadingModel?: boolean;
@@ -60,7 +61,12 @@ const FOCAL_LENGTHS = [24, 35, 50, 85];
 
 function disposeObject3D(root: THREE.Object3D): void {
   root.traverse((child) => {
-    if (child instanceof THREE.Mesh) {
+    if (
+      child instanceof THREE.Mesh ||
+      child instanceof THREE.Line ||
+      child instanceof THREE.LineSegments ||
+      child instanceof THREE.Points
+    ) {
       child.geometry?.dispose();
       const materials = Array.isArray(child.material)
         ? child.material
@@ -74,6 +80,9 @@ function disposeObject3D(root: THREE.Object3D): void {
         }
         mat.dispose();
       }
+    }
+    if (child instanceof THREE.DirectionalLight && child.shadow?.map) {
+      child.shadow.map.dispose();
     }
   });
 }
@@ -134,6 +143,7 @@ function createMannequinGroup(name: string, heightMeters: number, colorHex: numb
 }
 
 export function Previs3DStage({
+  active = true,
   activeModel,
   cameras,
   loadingModel = false,
@@ -142,6 +152,10 @@ export function Previs3DStage({
   onSaveCustomCamera,
   onSnapshot,
 }: Previs3DStageProps) {
+  const activeRef = useRef(active);
+  useEffect(() => {
+    activeRef.current = active;
+  }, [active]);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const sceneRef = useRef<THREE.Scene | null>(null);
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
@@ -310,6 +324,7 @@ export function Previs3DStage({
     let rafId = 0;
     const animate = () => {
       rafId = requestAnimationFrame(animate);
+      if (!activeRef.current) return;
       orbit.update();
       renderer.render(scene, camera);
     };
@@ -338,13 +353,26 @@ export function Previs3DStage({
       disposeObject3D(scene);
       orbit.dispose();
       transform.dispose();
+      renderer.forceContextLoss();
       renderer.dispose();
+      renderer.domElement.remove();
+      sceneRef.current = null;
+      rendererRef.current = null;
+      cameraRef.current = null;
+      orbitRef.current = null;
+      transformRef.current = null;
+      modelRootRef.current = null;
+      objectsRef.current = [];
     };
   }, [selectObject, syncOutliner]);
 
   // Keyboard shortcuts for gizmo modes (W/E/R) when not typing in form controls
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (!activeRef.current) return;
+      if (typeof document !== 'undefined' && document.querySelector('dialog[open]')) {
+        return;
+      }
       const target = e.target as HTMLElement | null;
       if (
         target &&
@@ -440,7 +468,10 @@ export function Previs3DStage({
       loader.load(
         activeModel.url,
         (obj) => {
-          if (cancelled) return;
+          if (cancelled) {
+            disposeObject3D(obj);
+            return;
+          }
           obj.name = activeModel.name;
           obj.userData = { directorKind: 'model', directorSelectable: true };
           modelRoot.add(obj);
@@ -456,7 +487,10 @@ export function Previs3DStage({
       loader.load(
         activeModel.url,
         (gltf) => {
-          if (cancelled) return;
+          if (cancelled) {
+            disposeObject3D(gltf.scene);
+            return;
+          }
           gltf.scene.name = activeModel.name;
           gltf.scene.userData = { directorKind: 'model', directorSelectable: true };
           modelRoot.add(gltf.scene);
@@ -477,10 +511,14 @@ export function Previs3DStage({
   // Spawn standee from reference image panel
   useEffect(() => {
     if (!standeeRequest || !sceneRef.current) return;
+    let cancelled = false;
     const texLoader = new THREE.TextureLoader();
     texLoader.setCrossOrigin('anonymous');
     texLoader.load(standeeRequest.imageUrl, (texture) => {
-      if (!sceneRef.current) return;
+      if (cancelled || !sceneRef.current) {
+        texture.dispose();
+        return;
+      }
       texture.colorSpace = THREE.SRGBColorSpace;
       const img = texture.image as { width?: number; height?: number };
       const ratio = img.width && img.height ? img.width / img.height : 0.75;
@@ -498,6 +536,9 @@ export function Previs3DStage({
       syncOutliner();
       selectObject(mesh);
     });
+    return () => {
+      cancelled = true;
+    };
   }, [standeeRequest, selectObject, syncOutliner]);
 
   // Spawn character mannequin from reference panel

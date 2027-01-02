@@ -38,7 +38,7 @@ export function terminateChildProcess(
   child: ChildProcess | null | undefined,
   options: { force?: boolean; graceMs?: number } = {},
 ): void {
-  if (!child || child.killed || child.exitCode !== null) {
+  if (!child || child.exitCode !== null || child.signalCode != null) {
     return;
   }
   try {
@@ -46,10 +46,13 @@ export function terminateChildProcess(
       child.kill('SIGKILL');
       return;
     }
+    if (child.killed) {
+      return;
+    }
     child.kill('SIGTERM');
     const graceMs = options.graceMs ?? 2_000;
     const forceTimer = setTimeout(() => {
-      if (child.exitCode === null) {
+      if (child.exitCode === null && child.signalCode == null) {
         try {
           child.kill('SIGKILL');
         } catch {

@@ -15,7 +15,7 @@ import type { BillingResponse, ComputeUsageResult } from '@/lib/schemas/usage';
 import { readSettings } from '@/server/config/settings-store';
 import { resetCreationManagerState } from './creation-manager';
 import { ColabAdapterError } from './errors';
-import type { ColabCliAdapter } from './real-adapter';
+import type { ColabCliAdapter } from './types';
 
 interface MockStoreState {
   authStatus: AuthStatusResult['status'];

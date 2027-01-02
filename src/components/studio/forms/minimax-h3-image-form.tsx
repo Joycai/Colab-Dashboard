@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   ChevronDown,
   Crop,
@@ -151,6 +151,18 @@ export function MiniMaxH3ImageForm({
     }
     setCropSource(null);
   };
+
+  const cropUrlRef = useRef<string | null>(null);
+  useEffect(() => {
+    cropUrlRef.current = cropSource?.revokeOnClose ? cropSource.url : null;
+  }, [cropSource]);
+  useEffect(() => {
+    return () => {
+      if (cropUrlRef.current) {
+        URL.revokeObjectURL(cropUrlRef.current);
+      }
+    };
+  }, []);
 
   const insertPictureTag = (indexOneBased: number) => {
     const tag = `<Picture ${indexOneBased}>`;

@@ -22,8 +22,8 @@ import {
   XCircle,
 } from 'lucide-react';
 import { useConsole } from '@/components/console-provider';
-import { formatHardwareLabel } from '@/components/instances/launch-instance-modal';
 import { ApiClientError, formatLocalTime } from '@/lib/api-client';
+import { countActiveInstances, formatHardwareLabel } from '@/lib/instance-format';
 
 export function DashboardOverview() {
   const {
@@ -68,9 +68,10 @@ export function DashboardOverview() {
       ? usage.remainingUnits / usage.burnRatePerHour
       : null;
 
+  const visibleActiveCount = countActiveInstances(instances);
   const activeCount = canQueryUsage
-    ? liveInstances.length > 0
-      ? liveInstances.length
+    ? visibleActiveCount > 0
+      ? visibleActiveCount
       : (usage?.activeAssignments ?? 0)
     : null;
 

@@ -27,6 +27,7 @@ export const apiErrorCodeSchema = z.enum([
   'UNAUTHENTICATED',
   'INVALID_INPUT',
   'SESSION_NOT_FOUND',
+  'NOT_FOUND',
   'QUOTA_EXCEEDED',
   'TIMEOUT',
   'PARSE_DEGRADED',

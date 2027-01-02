@@ -187,14 +187,17 @@ export function ConsoleProvider({ children }: { children: React.ReactNode }) {
     setDeploymentGuideTarget(target);
   }, []);
 
+  const instancesSeqRef = useRef(0);
   const refreshInstances = useCallback(
     async (options?: { silent?: boolean }) => {
+      const seq = ++instancesSeqRef.current;
       if (!options?.silent) {
         setInstancesLoading(true);
       }
       setInstancesError(null);
       try {
         const list = await apiRequest<ColabInstance[]>('/api/instances');
+        if (seq !== instancesSeqRef.current) return;
         const prevProvisioning = prevProvisioningRef.current;
 
         const newlyReady: ColabInstance[] = [];
@@ -510,6 +513,13 @@ export function ConsoleProvider({ children }: { children: React.ReactNode }) {
     setStopModalInstance(null);
   }, []);
 
+  const openCliDrawer = useCallback(() => setCliDrawerOpen(true), []);
+  const closeCliDrawer = useCallback(() => setCliDrawerOpen(false), []);
+  const openLoginModal = useCallback(() => setLoginModalOpen(true), []);
+  const closeLoginModal = useCallback(() => setLoginModalOpen(false), []);
+  const openLogoutModal = useCallback(() => setLogoutModalOpen(true), []);
+  const closeLogoutModal = useCallback(() => setLogoutModalOpen(false), []);
+
   const value = useMemo<ConsoleContextValue>(
     () => ({
       cliStatus,
@@ -545,12 +555,12 @@ export function ConsoleProvider({ children }: { children: React.ReactNode }) {
       openBilling,
       notify,
       clearNotice,
-      openCliDrawer: () => setCliDrawerOpen(true),
-      closeCliDrawer: () => setCliDrawerOpen(false),
-      openLoginModal: () => setLoginModalOpen(true),
-      closeLoginModal: () => setLoginModalOpen(false),
-      openLogoutModal: () => setLogoutModalOpen(true),
-      closeLogoutModal: () => setLogoutModalOpen(false),
+      openCliDrawer,
+      closeCliDrawer,
+      openLoginModal,
+      closeLoginModal,
+      openLogoutModal,
+      closeLogoutModal,
       openLaunchModal,
       closeLaunchModal,
       openDeploymentGuide,
@@ -593,6 +603,12 @@ export function ConsoleProvider({ children }: { children: React.ReactNode }) {
       openBilling,
       notify,
       clearNotice,
+      openCliDrawer,
+      closeCliDrawer,
+      openLoginModal,
+      closeLoginModal,
+      openLogoutModal,
+      closeLogoutModal,
       openLaunchModal,
       closeLaunchModal,
       openDeploymentGuide,

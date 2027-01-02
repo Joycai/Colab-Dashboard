@@ -15,6 +15,7 @@ import { useConsole } from '@/components/console-provider';
 interface DriveMountModalProps {
   open: boolean;
   sessionName: string | null;
+  description?: string;
   onClose: () => void;
   onMounted: () => void;
 }
@@ -22,6 +23,7 @@ interface DriveMountModalProps {
 export function DriveMountModal({
   open,
   sessionName,
+  description,
   onClose,
   onMounted,
 }: DriveMountModalProps) {
@@ -162,7 +164,7 @@ export function DriveMountModal({
         <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 leading-relaxed">
           通过 <code className="font-mono text-slate-800">colab drivemount</code>{' '}
           将您的 Google Drive 挂载到 <code className="font-mono text-slate-800">/content/drive</code>。
-          已缓存的 MiniMax-H3 量化权重（约 35~44 GB）将在下次启动实例时直接跳过下载。
+          {description ?? '已缓存的模型量化权重将在下次启动实例时直接复用，跳过重复下载。'}
         </div>
 
         {statusMsg && (

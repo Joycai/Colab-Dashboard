@@ -18,7 +18,7 @@ import {
   Video,
 } from 'lucide-react';
 import { useConsole } from '@/components/console-provider';
-import { formatHardwareLabel } from '@/components/instances/launch-instance-modal';
+import { formatHardwareLabel } from '@/lib/instance-format';
 import {
   type PresetEditorState,
   PresetEditorModal,
@@ -416,6 +416,9 @@ export function PresetsView() {
       <dialog
         ref={deleteDialogRef}
         aria-labelledby="delete-preset-title"
+        onCancel={(e) => {
+          if (deleting) e.preventDefault();
+        }}
         onClose={() => {
           if (deleteDialogRef.current) deleteDialogRef.current.returnValue = '';
           if (!deleting) setDeleteTarget(null);

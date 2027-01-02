@@ -14,7 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import { useConsole } from '@/components/console-provider';
-import { formatHardwareLabel } from '@/components/instances/launch-instance-modal';
+import { formatHardwareLabel } from '@/lib/instance-format';
 import { ApiClientError, apiRequest } from '@/lib/api-client';
 import { sessionNameSchema } from '@/lib/schemas/common';
 import type { ColabInstance } from '@/lib/schemas/instance';
@@ -219,6 +219,9 @@ export function AdoptInstanceModal({
     <dialog
       ref={dialogRef}
       aria-labelledby="adopt-instance-title"
+      onCancel={(e) => {
+        if (submitting) e.preventDefault();
+      }}
       onClose={() => {
         if (dialogRef.current) dialogRef.current.returnValue = '';
         if (!submitting) onClose();

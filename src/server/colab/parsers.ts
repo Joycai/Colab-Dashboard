@@ -32,12 +32,18 @@ export function parseHelpCommands(stdout: string): string[] {
       continue;
     }
 
-    if (/Commands/i.test(line) && /^[╭┌─]/.test(line)) {
+    if (
+      (/Commands/i.test(line) && /^[╭┌─]/.test(line)) ||
+      /^Commands\s*:?$/i.test(line)
+    ) {
       inCommandsSection = true;
       continue;
     }
 
-    if (inCommandsSection && /^[╰└]/.test(line)) {
+    if (
+      inCommandsSection &&
+      (/^[╰└]/.test(line) || /^(?:Options|Arguments)\s*:?$/i.test(line))
+    ) {
       inCommandsSection = false;
       continue;
     }
@@ -203,10 +209,25 @@ function normalizeInstanceStatus(
  * `[name] endpoint | Hardware: X | Shape: Y | Variant: Z[ | Status: W]`
  * plus optional `  Last Execution: <details>` on the following line.
  */
-export function parseSessionLines(stdout: string): ColabInstance[] {
+export interface SessionParseResult {
+  instances: ColabInstance[];
+  parseStatus: 'ok' | 'degraded';
+  unmatchedLines: string[];
+  rawSummary: string;
+}
+
+/**
+ * Parses lines from `colab sessions` and `colab status` while tracking
+ * unrecognized non-empty lines so callers can surface `PARSE_DEGRADED`
+ * instead of silently reporting zero running instances.
+ */
+export function parseSessionLinesWithDiagnostics(
+  stdout: string,
+): SessionParseResult {
   const clean = stripAnsi(stdout);
   const lines = clean.split(/\r?\n/);
   const instances: ColabInstance[] = [];
+  const unmatchedLines: string[] = [];
 
   for (const rawLine of lines) {
     const line = rawLine.trimEnd();
@@ -234,6 +255,7 @@ export function parseSessionLines(stdout: string): ColabInstance[] {
     );
 
     if (!lineMatch) {
+      unmatchedLines.push(redactSensitiveText(line));
       continue;
     }
 
@@ -259,5 +281,15 @@ export function parseSessionLines(stdout: string): ColabInstance[] {
     });
   }
 
-  return instances;
+  return {
+    instances,
+    parseStatus:
+      instances.length === 0 && unmatchedLines.length > 0 ? 'degraded' : 'ok',
+    unmatchedLines,
+    rawSummary: redactSensitiveText(clean).slice(0, 1000),
+  };
+}
+
+export function parseSessionLines(stdout: string): ColabInstance[] {
+  return parseSessionLinesWithDiagnostics(stdout).instances;
 }

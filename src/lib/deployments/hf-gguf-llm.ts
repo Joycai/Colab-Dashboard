@@ -883,13 +883,13 @@ export function generateHfGgufLlmCliSteps(options: {
     {
       step: 1,
       title: `创建 Colab ${profile.gpuModel} 实例`,
-      command: `colab new -s ${safeSessionName} -t gpu -m ${profile.gpuModel}${highMemFlag}`,
+      command: `colab new -s ${safeSessionName} --gpu ${profile.gpuModel}${highMemFlag}`,
       note: `${profile.label}（${profile.vramLabel}），自动匹配量化档位：${resolveEffectiveQuant(profile.gpuModel, cfg)}。`,
     },
     {
       step: 2,
       title: '挂载 Google Drive（避免下次重下数十 GB 权重）',
-      command: `colab drivemount -s ${safeSessionName}`,
+      command: `colab drivemount -s ${safeSessionName} /content/drive`,
       note: '若为私有或需授权的 Hugging Face 仓库，可额外在远端执行一次 hf auth login（凭据仅留远端 VM）。',
     },
     {

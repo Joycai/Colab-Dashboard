@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import dynamic from 'next/dynamic';
 import { usePathname } from 'next/navigation';
 import { X } from 'lucide-react';
 import {
@@ -12,9 +13,16 @@ import { CliDiagnosticsDrawer } from '@/components/cli/cli-diagnostics-drawer';
 import { ConsoleProvider, useConsole } from '@/components/console-provider';
 import { LaunchInstanceModal } from '@/components/instances/launch-instance-modal';
 import { StopInstanceModal } from '@/components/instances/stop-instance-modal';
-import { DeploymentGuideModal } from '@/components/presets/deployment-guide-modal';
 import { Sidebar } from './sidebar';
 import { Topbar } from './topbar';
+
+const DeploymentGuideModal = dynamic(
+  () =>
+    import('@/components/presets/deployment-guide-modal').then(
+      (mod) => mod.DeploymentGuideModal,
+    ),
+  { ssr: false },
+);
 
 function ConsoleShellFrame({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
@@ -24,6 +32,7 @@ function ConsoleShellFrame({ children }: { children: React.ReactNode }) {
     cliDrawerOpen,
     closeCliDrawer,
     handleCliStatusUpdated,
+    deploymentGuideTarget,
     notice,
     notify,
     clearNotice,
@@ -83,6 +92,13 @@ function ConsoleShellFrame({ children }: { children: React.ReactNode }) {
       document.removeEventListener('click', handleExternalLinkClick);
     };
   }, []);
+
+  const [hasOpenedGuide, setHasOpenedGuide] = useState(false);
+  useEffect(() => {
+    if (deploymentGuideTarget) {
+      setHasOpenedGuide(true);
+    }
+  }, [deploymentGuideTarget]);
 
   type NoticeData = NonNullable<ReturnType<typeof useConsole>['notice']>;
   const [renderedNotice, setRenderedNotice] = useState<NoticeData | null>(notice);
@@ -157,7 +173,7 @@ function ConsoleShellFrame({ children }: { children: React.ReactNode }) {
 
       <AuthModals />
       <LaunchInstanceModal />
-      <DeploymentGuideModal />
+      {hasOpenedGuide && <DeploymentGuideModal />}
       <StopInstanceModal />
     </div>
   );

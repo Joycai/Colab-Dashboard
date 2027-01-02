@@ -25,28 +25,39 @@ const optionalSessionPrefixSchema = z
   })
   .pipe(sessionNameSchema.optional());
 
-export const instancePresetSchema = z.object({
-  id: z.string().min(1).max(64),
-  name: z
-    .string()
-    .trim()
-    .min(1, '模板名称不能为空')
-    .max(60, '模板名称不能超过 60 个字符'),
-  description: z
-    .string()
-    .trim()
-    .max(200, '说明不能超过 200 个字符')
-    .default(''),
-  sessionNamePrefix: sessionNameSchema.optional(),
-  acceleratorType: acceleratorTypeSchema,
-  acceleratorModel: z.string().trim().nullable(),
-  highMem: z.boolean().default(false),
-  pinned: z.boolean().default(false),
-  isDefault: z.boolean().default(false),
-  deployment: deploymentConfigSchema.optional(),
-  createdAt: z.string(),
-  updatedAt: z.string(),
-});
+export const instancePresetSchema = z
+  .object({
+    id: z.string().min(1).max(64),
+    name: z
+      .string()
+      .trim()
+      .min(1, '模板名称不能为空')
+      .max(60, '模板名称不能超过 60 个字符'),
+    description: z
+      .string()
+      .trim()
+      .max(200, '说明不能超过 200 个字符')
+      .default(''),
+    sessionNamePrefix: sessionNameSchema.optional(),
+    acceleratorType: acceleratorTypeSchema,
+    acceleratorModel: z.string().trim().nullable(),
+    highMem: z.boolean().default(false),
+    pinned: z.boolean().default(false),
+    isDefault: z.boolean().default(false),
+    deployment: deploymentConfigSchema.optional(),
+    createdAt: z.string(),
+    updatedAt: z.string(),
+  })
+  .superRefine((val, ctx) => {
+    normalizeAndValidateHardware(
+      {
+        acceleratorType: val.acceleratorType,
+        acceleratorModel: val.acceleratorModel,
+        highMem: val.highMem,
+      },
+      ctx,
+    );
+  });
 
 export type InstancePreset = z.infer<typeof instancePresetSchema>;
 

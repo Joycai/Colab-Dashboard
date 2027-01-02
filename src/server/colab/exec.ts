@@ -53,8 +53,12 @@ export async function runColabCommand(
       timedOut = true;
       child.kill('SIGTERM');
       killTimer = setTimeout(() => {
-        if (!child.killed) {
-          child.kill('SIGKILL');
+        if (child.exitCode === null && child.signalCode === null) {
+          try {
+            child.kill('SIGKILL');
+          } catch {
+            // ignore if process already exited
+          }
         }
       }, 2_000);
       killTimer.unref();

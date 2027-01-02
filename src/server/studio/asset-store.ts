@@ -15,6 +15,8 @@ import {
 } from '@/lib/schemas/studio';
 import { ColabAdapterError } from '@/server/colab/errors';
 import { getServerEnv } from '@/server/config/env';
+import { enqueueFileTask, writeJsonAtomic } from '@/server/fs/atomic-json-store';
+import { detectMediaFormat } from './media-sniff';
 
 export const MAX_IMAGE_UPLOAD_BYTES = 15 * 1024 * 1024; // 15 MiB
 export const MAX_VIDEO_UPLOAD_BYTES = 100 * 1024 * 1024; // 100 MiB
@@ -69,72 +71,11 @@ function getJobsFilePath(dataDir?: string): string {
   return path.join(getStudioRootDir(dataDir), 'jobs.json');
 }
 
-// Serialize concurrent writes to jobs.json within this process.
-let writeQueue: Promise<unknown> = Promise.resolve();
-
-function enqueueStoreTask<T>(task: () => Promise<T>): Promise<T> {
-  const run = writeQueue.then(task, task);
-  writeQueue = run.catch(() => undefined);
-  return run;
-}
-
-function detectMediaFormat(
-  buffer: Buffer,
-  declaredMime: string,
-): { kind: StudioAssetKind; mimeType: string; ext: string } | null {
-  if (buffer.length >= 8) {
-    // PNG: 89 50 4E 47 0D 0A 1A 0A
-    if (
-      buffer[0] === 0x89 &&
-      buffer[1] === 0x50 &&
-      buffer[2] === 0x4e &&
-      buffer[3] === 0x47 &&
-      buffer[4] === 0x0d &&
-      buffer[5] === 0x0a &&
-      buffer[6] === 0x1a &&
-      buffer[7] === 0x0a
-    ) {
-      return { kind: 'image', mimeType: 'image/png', ext: 'png' };
-    }
-    // JPEG: FF D8 FF
-    if (buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) {
-      return { kind: 'image', mimeType: 'image/jpeg', ext: 'jpg' };
-    }
-    // WEBP: RIFF....WEBP
-    if (
-      buffer.length >= 12 &&
-      buffer.subarray(0, 4).toString('ascii') === 'RIFF' &&
-      buffer.subarray(8, 12).toString('ascii') === 'WEBP'
-    ) {
-      return { kind: 'image', mimeType: 'image/webp', ext: 'webp' };
-    }
-  }
-
-  // MP4 / MOV ISO BMFF: [4-byte size]['ftyp'][4-byte brand]
-  if (
-    buffer.length >= 12 &&
-    buffer.subarray(4, 8).toString('ascii') === 'ftyp'
-  ) {
-    const brand = buffer.subarray(8, 12).toString('ascii').toLowerCase();
-    const normalizedMime = declaredMime.trim().toLowerCase();
-    if (brand.startsWith('qt') || normalizedMime === 'video/quicktime') {
-      return { kind: 'video', mimeType: 'video/quicktime', ext: 'mov' };
-    }
-    return { kind: 'video', mimeType: 'video/mp4', ext: 'mp4' };
-  }
-
-  // WebM (EBML header: 1A 45 DF A3)
-  if (
-    buffer.length >= 4 &&
-    buffer[0] === 0x1a &&
-    buffer[1] === 0x45 &&
-    buffer[2] === 0xdf &&
-    buffer[3] === 0xa3
-  ) {
-    return { kind: 'video', mimeType: 'video/webm', ext: 'webm' };
-  }
-
-  return null;
+function enqueueStoreTask<T>(
+  dataDir: string | undefined,
+  task: () => Promise<T>,
+): Promise<T> {
+  return enqueueFileTask(getJobsFilePath(dataDir), task);
 }
 
 function sanitizeFilename(rawName: string, fallbackExt: string): string {
@@ -174,27 +115,9 @@ async function writeStoreUnsafe(
   store: StudioStoreFile,
   dataDir?: string,
 ): Promise<StudioStoreFile> {
-  const studioDir = getStudioRootDir(dataDir);
-  await fs.mkdir(studioDir, { recursive: true });
   const filePath = getJobsFilePath(dataDir);
   const validated = studioStoreFileSchema.parse(store);
-  const tmpPath = path.join(
-    studioDir,
-    `.jobs.${process.pid}.${randomUUID()}.tmp`,
-  );
-
-  try {
-    await fs.writeFile(
-      tmpPath,
-      `${JSON.stringify(validated, null, 2)}\n`,
-      { encoding: 'utf8', mode: 0o600 },
-    );
-    await fs.rename(tmpPath, filePath);
-  } catch (err) {
-    await fs.rm(tmpPath, { force: true }).catch(() => undefined);
-    throw err;
-  }
-
+  await writeJsonAtomic(filePath, validated, { mode: 0o600 });
   return validated;
 }
 
@@ -312,11 +235,16 @@ export async function saveUploadedInputAsset(
     createdAt: new Date().toISOString(),
   };
 
-  await enqueueStoreTask(async () => {
-    const store = await readStoreUnsafe(dataDir);
-    store.assets.push(record);
-    await writeStoreUnsafe(store, dataDir);
-  });
+  try {
+    await enqueueStoreTask(dataDir, async () => {
+      const store = await readStoreUnsafe(dataDir);
+      store.assets.push(record);
+      await writeStoreUnsafe(store, dataDir);
+    });
+  } catch (err) {
+    await fs.rm(absPath, { force: true }).catch(() => undefined);
+    throw err;
+  }
 
   return record;
 }
@@ -365,11 +293,16 @@ export async function saveOutputAsset(
     createdAt: new Date().toISOString(),
   };
 
-  await enqueueStoreTask(async () => {
-    const store = await readStoreUnsafe(dataDir);
-    store.assets.push(record);
-    await writeStoreUnsafe(store, dataDir);
-  });
+  try {
+    await enqueueStoreTask(dataDir, async () => {
+      const store = await readStoreUnsafe(dataDir);
+      store.assets.push(record);
+      await writeStoreUnsafe(store, dataDir);
+    });
+  } catch (err) {
+    await fs.rm(absPath, { force: true }).catch(() => undefined);
+    throw err;
+  }
 
   return record;
 }
@@ -417,7 +350,7 @@ export async function createJobRecord(
   job: StudioJobRecord,
   dataDir?: string,
 ): Promise<PublicStudioJob> {
-  return enqueueStoreTask(async () => {
+  return enqueueStoreTask(dataDir, async () => {
     const store = await readStoreUnsafe(dataDir);
     store.jobs.unshift(job);
     await writeStoreUnsafe(store, dataDir);
@@ -434,7 +367,7 @@ export async function updateJobRecord(
   if (!uuidSchema.safeParse(jobId).success) {
     return null;
   }
-  return enqueueStoreTask(async () => {
+  return enqueueStoreTask(dataDir, async () => {
     const store = await readStoreUnsafe(dataDir);
     const index = store.jobs.findIndex((item) => item.id === jobId);
     if (index === -1) {
@@ -508,7 +441,7 @@ export async function deleteJobRecord(
     dataDir,
   );
 
-  const removed = await enqueueStoreTask(async () => {
+  const removed = await enqueueStoreTask(dataDir, async () => {
     const store = await readStoreUnsafe(dataDir);
     const target = store.jobs.find((item) => item.id === jobId);
     if (!target) {

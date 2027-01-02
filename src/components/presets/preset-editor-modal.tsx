@@ -293,6 +293,9 @@ export function PresetEditorModal({
     <dialog
       ref={dialogRef}
       aria-labelledby="preset-editor-title"
+      onCancel={(e) => {
+        if (submitting) e.preventDefault();
+      }}
       onClose={() => {
         if (dialogRef.current) dialogRef.current.returnValue = '';
         if (!submitting) onClose();
