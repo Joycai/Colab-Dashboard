@@ -80,9 +80,9 @@ export function InstanceDetailModal({
       <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4">
         <div className="flex items-center gap-2">
           <Server className="h-4.5 w-4.5 text-slate-700" />
-          <h1 id="instance-detail-title" className="text-base font-semibold">
+          <h2 id="instance-detail-title" className="text-base font-semibold">
             实例运行详情
-          </h1>
+          </h2>
         </div>
         <div className="flex items-center gap-2">
           <button

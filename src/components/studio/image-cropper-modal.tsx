@@ -144,6 +144,7 @@ export function ImageCropperModal({
   return (
     <dialog
       ref={dialogRef}
+      aria-labelledby="image-cropper-modal-title"
       onCancel={(e) => {
         e.preventDefault();
         onClose();
@@ -153,7 +154,7 @@ export function ImageCropperModal({
       <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5">
         <div className="flex items-center gap-2">
           <Crop className="h-4 w-4 text-slate-700" />
-          <h3 className="text-sm font-semibold">本地参考图裁切工具</h3>
+          <h2 id="image-cropper-modal-title" className="text-sm font-semibold">本地参考图裁切工具</h2>
           <span className="rounded bg-slate-100 px-2 py-0.5 text-[11px] text-slate-600">
             在图片上拖拽框选，或使用快捷分镜切分
           </span>

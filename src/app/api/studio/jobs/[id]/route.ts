@@ -27,7 +27,7 @@ export async function GET(
     }
     const job = await getPublicJobById(id);
     if (!job) {
-      return errorJson('SESSION_NOT_FOUND', '未找到对应的生成任务', 404);
+      return errorJson('NOT_FOUND', '未找到对应的生成任务', 404);
     }
     return okJson(job);
   } catch (err) {
@@ -66,14 +66,14 @@ export async function DELETE(
     if (mode === 'cancel') {
       const updated = await getPublicJobById(id);
       if (!updated) {
-        return errorJson('SESSION_NOT_FOUND', '未找到对应的生成任务', 404);
+        return errorJson('NOT_FOUND', '未找到对应的生成任务', 404);
       }
       return okJson({ cancelled: true, deleted: false, job: updated });
     }
 
     const deleted = await deleteJobRecord(id);
     if (!deleted) {
-      return errorJson('SESSION_NOT_FOUND', '未找到对应的生成任务', 404);
+      return errorJson('NOT_FOUND', '未找到对应的生成任务', 404);
     }
 
     return okJson({ cancelled: true, deleted: true, id });

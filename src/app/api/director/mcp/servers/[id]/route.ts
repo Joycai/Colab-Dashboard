@@ -44,7 +44,7 @@ export async function PATCH(
 
     const updated = await updateMcpServer(id, validated.data);
     if (!updated) {
-      return errorJson('SESSION_NOT_FOUND', '未找到指定的 MCP 服务', 404);
+      return errorJson('NOT_FOUND', '未找到指定的 MCP 服务', 404);
     }
     return okJson(updated);
   } catch (err) {
@@ -67,7 +67,7 @@ export async function DELETE(
 
     const removed = await deleteMcpServer(id);
     if (!removed) {
-      return errorJson('SESSION_NOT_FOUND', '未找到指定的 MCP 服务', 404);
+      return errorJson('NOT_FOUND', '未找到指定的 MCP 服务', 404);
     }
     return okJson({ deleted: true });
   } catch (err) {

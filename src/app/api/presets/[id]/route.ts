@@ -45,7 +45,7 @@ export async function PATCH(
 
     const updated = await updatePreset(validId.data, validated.data);
     if (!updated) {
-      return errorJson('SESSION_NOT_FOUND', '未找到指定的预设模板', 404);
+      return errorJson('NOT_FOUND', '未找到指定的预设模板', 404);
     }
 
     return okJson(updated);
@@ -70,7 +70,7 @@ export async function DELETE(
 
     const deleted = await deletePreset(validId.data);
     if (!deleted) {
-      return errorJson('SESSION_NOT_FOUND', '未找到指定的预设模板', 404);
+      return errorJson('NOT_FOUND', '未找到指定的预设模板', 404);
     }
 
     return okJson({ deleted: true, id: validId.data });

@@ -22,7 +22,8 @@ import {
 } from '@/lib/schemas/director';
 import { ColabAdapterError } from '@/server/colab/errors';
 import { redactSensitiveText } from '@/server/colab/redactor';
-import { writeFileAtomic } from '@/server/fs/atomic-json-store';
+import { writeFileAtomic, enqueueFileTask, writeJsonAtomic } from '@/server/fs/atomic-json-store';
+import { maskSecretValue } from '@/server/director/shared/secret-mask';
 import { fetchWithSafeRedirects } from '@/server/http/url-guard';
 import { runLlmChatCompletion } from '@/server/llm/runtime-orchestrator';
 import {
@@ -61,20 +62,6 @@ function getLlmConfigPath(dataDir?: string): string {
   return path.join(getDirectorDataDir(dataDir), 'llm-config.json');
 }
 
-let writeQueue: Promise<unknown> = Promise.resolve();
-
-function enqueueWrite<T>(task: () => Promise<T>): Promise<T> {
-  const run = writeQueue.then(task, task);
-  writeQueue = run.catch(() => undefined);
-  return run;
-}
-
-function maskKey(value: string): string {
-  if (!value) return '';
-  if (value.length <= 6) return '••••••';
-  return `${value.slice(0, 3)}••••${value.slice(-2)}`;
-}
-
 export function toPublicDirectorLlmConfig(
   cfg: DirectorLlmConfig,
 ): PublicDirectorLlmConfig {
@@ -82,7 +69,7 @@ export function toPublicDirectorLlmConfig(
   return {
     ...rest,
     hasApiKey: apiKey.length > 0,
-    maskedApiKey: maskKey(apiKey),
+    maskedApiKey: maskSecretValue(apiKey),
   };
 }
 
@@ -114,7 +101,8 @@ export async function saveDirectorLlmConfig(
   patch: UpdateDirectorLlmConfigRequest,
   dataDir?: string,
 ): Promise<PublicDirectorLlmConfig> {
-  return enqueueWrite(async () => {
+  const filePath = getLlmConfigPath(dataDir);
+  return enqueueFileTask(filePath, async () => {
     const current = await readDirectorLlmConfig(dataDir);
     let nextApiKey = current.apiKey;
     if (patch.apiKey !== undefined) {
@@ -133,20 +121,7 @@ export async function saveDirectorLlmConfig(
       supportsVision: patch.supportsVision ?? current.supportsVision,
     });
 
-    const filePath = getLlmConfigPath(dataDir);
-    const dir = path.dirname(filePath);
-    await fs.mkdir(dir, { recursive: true });
-    const tmpPath = path.join(dir, `.llm-config.${process.pid}.${randomUUID()}.tmp`);
-    try {
-      await fs.writeFile(tmpPath, `${JSON.stringify(merged, null, 2)}\n`, {
-        encoding: 'utf8',
-        mode: 0o600,
-      });
-      await fs.rename(tmpPath, filePath);
-    } catch (err) {
-      await fs.rm(tmpPath, { force: true }).catch(() => undefined);
-      throw err;
-    }
+    await writeJsonAtomic(filePath, merged, { mode: 0o600 });
 
     return toPublicDirectorLlmConfig(merged);
   });

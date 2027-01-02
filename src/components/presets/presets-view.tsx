@@ -426,9 +426,9 @@ export function PresetsView() {
         className="m-auto w-full max-w-md rounded-2xl border border-slate-200 bg-white p-0 text-slate-900 shadow-2xl"
       >
         <div className="p-6">
-          <h1 id="delete-preset-title" className="text-base font-semibold">
+          <h2 id="delete-preset-title" className="text-base font-semibold">
             确认删除配置模板？
-          </h1>
+          </h2>
           <p className="mt-2 text-xs leading-relaxed text-slate-600">
             即将从本地移除模板「
             <span className="font-semibold text-slate-900">

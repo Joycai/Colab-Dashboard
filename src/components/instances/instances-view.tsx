@@ -25,6 +25,7 @@ import { AdoptInstanceModal } from '@/components/instances/adopt-instance-modal'
 import { InstanceDetailModal } from '@/components/instances/instance-detail-modal';
 import { formatHardwareLabel } from '@/lib/instance-format';
 import { ApiClientError, apiRequest } from '@/lib/api-client';
+import { useCopyFeedback } from '@/lib/hooks/use-copy-feedback';
 import type { AuthGcpResponse } from '@/lib/schemas/auth';
 import type { ColabInstance } from '@/lib/schemas/instance';
 
@@ -80,7 +81,8 @@ export function InstancesView() {
   const [gcpSessionInput, setGcpSessionInput] = useState('');
   const [gcpSubmitting, setGcpSubmitting] = useState(false);
   const [gcpResult, setGcpResult] = useState<AuthGcpResponse | null>(null);
-  const [copiedCmd, setCopiedCmd] = useState(false);
+  const { copiedKey, copyText } = useCopyFeedback(1_500);
+  const copiedCmd = copiedKey === 'gcp-cmd';
 
   const cliReady = cliStatus?.status === 'ready';
   const isAuthenticated = authStatus?.status === 'authenticated';
@@ -120,9 +122,7 @@ export function InstancesView() {
   };
 
   const handleCopyCommand = async (cmd: string) => {
-    await navigator.clipboard.writeText(cmd).catch(() => undefined);
-    setCopiedCmd(true);
-    setTimeout(() => setCopiedCmd(false), 1500);
+    await copyText('gcp-cmd', cmd);
   };
 
   const handleCancelCreation = async (sessionName: string) => {

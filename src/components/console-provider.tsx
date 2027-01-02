@@ -10,6 +10,7 @@ import {
   useState,
 } from 'react';
 import { ApiClientError, apiRequest } from '@/lib/api-client';
+import { formatHardwareLabel } from '@/lib/instance-format';
 import type { AuthStatusResult } from '@/lib/schemas/auth';
 import type { CliStatusResult } from '@/lib/schemas/cli';
 import type { ColabInstance } from '@/lib/schemas/instance';
@@ -224,10 +225,7 @@ export function ConsoleProvider({ children }: { children: React.ReactNode }) {
         if (newlyReady.length > 0) {
           void refreshUsage();
           for (const ready of newlyReady) {
-            const hwLabel =
-              ready.acceleratorType === 'cpu'
-                ? 'CPU'
-                : `${ready.acceleratorType.toUpperCase()} · ${ready.acceleratorModel ?? ''}`;
+            const hwLabel = formatHardwareLabel(ready);
             notify({
               type: 'success',
               message: `实例 '${ready.sessionName}' 已就绪（${hwLabel}${ready.highMem ? ' · High-RAM' : ''}）。`,
@@ -253,6 +251,7 @@ export function ConsoleProvider({ children }: { children: React.ReactNode }) {
           });
         }
       } catch (err) {
+        if (seq !== instancesSeqRef.current) return;
         if (!options?.silent) {
           setInstances([]);
           if (err instanceof ApiClientError) {
@@ -265,7 +264,7 @@ export function ConsoleProvider({ children }: { children: React.ReactNode }) {
           }
         }
       } finally {
-        if (!options?.silent) {
+        if (seq === instancesSeqRef.current && !options?.silent) {
           setInstancesLoading(false);
         }
       }

@@ -43,9 +43,27 @@ export function guardSameOrigin(
 
 export async function readJsonBody(
   request: Request,
-  options: { allowEmpty?: boolean } = {},
+  options: { allowEmpty?: boolean; maxBytes?: number } = {},
 ): Promise<{ ok: true; body: unknown } | { ok: false; response: NextResponse<ApiFailure> }> {
+  const maxBytes = options.maxBytes ?? 1 * 1024 * 1024;
+  const declaredLength = request.headers.get('content-length');
+  if (declaredLength !== null) {
+    const parsedLength = Number(declaredLength);
+    if (Number.isFinite(parsedLength) && parsedLength > maxBytes) {
+      return {
+        ok: false,
+        response: errorJson('INVALID_INPUT', '请求体大小超出限制', 413),
+      };
+    }
+  }
+
   const raw = await request.text();
+  if (Buffer.byteLength(raw, 'utf8') > maxBytes) {
+    return {
+      ok: false,
+      response: errorJson('INVALID_INPUT', '请求体大小超出限制', 413),
+    };
+  }
   if (!raw.trim()) {
     if (options.allowEmpty) {
       return { ok: true, body: {} };

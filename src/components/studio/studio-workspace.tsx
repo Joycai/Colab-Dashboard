@@ -1,8 +1,9 @@
 'use client';
 
+import { useSearchParams } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Clapperboard, ImageIcon, Layers, Shirt } from 'lucide-react';
-import { apiRequest } from '@/lib/api-client';
+import { AlertTriangle, Clapperboard, ImageIcon, Layers, RefreshCw, Shirt } from 'lucide-react';
+import { ApiClientError, apiRequest } from '@/lib/api-client';
 import type {
   PublicStudioJob,
   StudioCatalogResponse,
@@ -55,21 +56,24 @@ export function StudioWorkspace() {
       createDefaultCharacterStudioDraft(),
     );
 
+  const searchParams = useSearchParams();
   const appliedSessionParamRef = useRef<string | null>(null);
   const [requestedSession, setRequestedSession] = useState<string | null>(null);
+  const [catalogError, setCatalogError] = useState<string | null>(null);
+  const [jobsError, setJobsError] = useState<string | null>(null);
+  const loadError = catalogError ?? jobsError;
+  const hasLoadedJobsOnceRef = useRef(false);
 
   useEffect(() => {
-    if (typeof window === 'undefined') return;
-    const params = new URLSearchParams(window.location.search);
-    const mod = params.get('modality');
+    const mod = searchParams.get('modality');
     if (mod === 'image' || mod === 'video' || mod === 'character') {
       setActiveModality(mod);
     }
-    const sess = params.get('session');
+    const sess = searchParams.get('session');
     if (sess) {
       setRequestedSession(sess);
     }
-  }, []);
+  }, [searchParams]);
 
   const readyInstances = useMemo(
     () =>
@@ -114,8 +118,11 @@ export function StudioWorkspace() {
     try {
       const res = await apiRequest<StudioCatalogResponse>('/api/studio/catalog');
       setCatalog(res);
-    } catch {
-      // ignore initial catalog failure; workspace degrades gracefully
+      setCatalogError(null);
+    } catch (err) {
+      setCatalogError(
+        err instanceof ApiClientError ? err.message : '加载创作工坊目录失败',
+      );
     }
   }, []);
 
@@ -133,16 +140,22 @@ export function StudioWorkspace() {
       if (seq !== runtimeSeqRef.current) return;
       setRuntime(res);
     } catch {
-      // ignore transient poll errors
+      // keep background runtime polling quiet
     }
   }, [preferredSession]);
 
   const refreshJobs = useCallback(async () => {
     try {
       const res = await apiRequest<PublicStudioJob[]>('/api/studio/jobs');
+      hasLoadedJobsOnceRef.current = true;
       setJobs(res);
-    } catch {
-      // ignore
+      setJobsError(null);
+    } catch (err) {
+      if (!hasLoadedJobsOnceRef.current) {
+        setJobsError(
+          err instanceof ApiClientError ? err.message : '加载任务列表失败，请重试',
+        );
+      }
     }
   }, []);
 
@@ -302,6 +315,31 @@ export function StudioWorkspace() {
 
   return (
     <div className="space-y-5">
+      {loadError ? (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs text-amber-800"
+        >
+          <span className="inline-flex items-center gap-2">
+            <AlertTriangle className="h-4 w-4 shrink-0" />
+            {loadError}
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              setCatalogError(null);
+              setJobsError(null);
+              void refreshCatalog();
+              void refreshJobs();
+              void refreshRuntime(preferredSession);
+            }}
+            className="inline-flex items-center gap-1 rounded-md border border-amber-300 bg-white px-2.5 py-1 font-medium text-amber-900 hover:bg-amber-100"
+          >
+            <RefreshCw className="h-3 w-3" />
+            重试
+          </button>
+        </div>
+      ) : null}
       {/* Top Modality Switcher */}
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white px-4 py-3 shadow-2xs">
         <div className="flex flex-wrap items-center gap-2">

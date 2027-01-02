@@ -25,6 +25,7 @@ interface ActiveDriveMountSession {
   stdoutBuffer: string;
   stderrBuffer: string;
   closed: boolean;
+  cancelled?: boolean;
   exitCode: number | null;
   ttlTimer: NodeJS.Timeout;
   onDataListeners: Set<() => void>;
@@ -56,7 +57,7 @@ function getDriveMountStore(): DriveMountGlobalStore {
       activeSessions: new Map(),
       mountedSessions: new Set(),
     };
-    registerProcessCleanup('studio-drive-mount', () => {
+    registerProcessCleanup('runtime-drive-mount', () => {
       cleanupAllActiveMounts();
     });
   }
@@ -66,6 +67,7 @@ function getDriveMountStore(): DriveMountGlobalStore {
 function cleanupAllActiveMounts(): void {
   const store = getDriveMountStore();
   for (const session of store.activeSessions.values()) {
+    session.cancelled = true;
     clearTimeout(session.ttlTimer);
     terminateChildProcess(session.child);
   }
@@ -81,6 +83,7 @@ function cleanupActiveMount(expectedId?: string): boolean {
   }
   for (const [sessName, active] of store.activeSessions.entries()) {
     if (active.mountId === expectedId) {
+      active.cancelled = true;
       clearTimeout(active.ttlTimer);
       terminateChildProcess(active.child);
       store.activeSessions.delete(sessName);
@@ -343,6 +346,16 @@ export async function confirmDriveMount(
       if (settled) return;
       settled = true;
       cleanupListeners();
+
+      if (session.cancelled) {
+        reject(
+          new ColabAdapterError(
+            'INVALID_INPUT',
+            '已取消 Google Drive 挂载操作。',
+          ),
+        );
+        return;
+      }
 
       if (session.exitCode === 0) {
         markSessionDriveMounted(session.sessionName, true);

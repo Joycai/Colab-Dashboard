@@ -35,7 +35,7 @@ export async function POST(request: Request) {
     }
 
     const snapshot = await startPrepareLlmRuntime(validated.data);
-    return okJson(snapshot);
+    return okJson(snapshot, 202);
   } catch (err) {
     return handleAdapterError(err);
   }

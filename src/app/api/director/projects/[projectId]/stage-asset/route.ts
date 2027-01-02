@@ -20,7 +20,7 @@ export async function POST(
 
   try {
     const { projectId } = await context.params;
-    const parsedBody = await readJsonBody(request);
+    const parsedBody = await readJsonBody(request, { maxBytes: 36 * 1024 * 1024 });
     if (!parsedBody.ok) return parsedBody.response;
 
     const validated = stageDirectorAssetRequestSchema.safeParse(parsedBody.body);

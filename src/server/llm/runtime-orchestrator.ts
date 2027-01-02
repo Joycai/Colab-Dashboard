@@ -171,7 +171,7 @@ function terminatePrepareState(state: PrepareLlmJobState): void {
     state.killTimer = null;
   }
   const child = state.child;
-  if (child && !child.killed && child.exitCode === null) {
+  if (child && child.exitCode === null && child.signalCode === null) {
     try {
       child.kill('SIGTERM');
     } catch {
@@ -179,7 +179,7 @@ function terminatePrepareState(state: PrepareLlmJobState): void {
     }
     state.killTimer = setTimeout(() => {
       state.killTimer = null;
-      if (!child.killed && child.exitCode === null) {
+      if (child.exitCode === null && child.signalCode === null) {
         try {
           child.kill('SIGKILL');
         } catch {

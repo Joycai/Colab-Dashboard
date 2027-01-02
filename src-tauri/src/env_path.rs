@@ -5,6 +5,8 @@ use std::path::Path;
 #[cfg(all(unix, not(debug_assertions)))]
 use std::process::{Command, Stdio};
 #[cfg(all(unix, not(debug_assertions)))]
+use std::sync::mpsc;
+#[cfg(all(unix, not(debug_assertions)))]
 use std::thread;
 #[cfg(all(unix, not(debug_assertions)))]
 use std::time::{Duration, Instant};
@@ -72,32 +74,87 @@ fn probe_login_shell_path() -> Option<String> {
         .ok()?;
 
     let mut stdout = child.stdout.take()?;
-    let reader = thread::spawn(move || {
-        let mut buf = Vec::new();
-        let _ = stdout.read_to_end(&mut buf);
-        buf
+    let (tx, rx) = mpsc::channel::<Vec<u8>>();
+    thread::spawn(move || {
+        let mut buf = [0u8; 4096];
+        loop {
+            match stdout.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => {
+                    if tx.send(buf[..n].to_vec()).is_err() {
+                        break;
+                    }
+                }
+                Err(_) => break,
+            }
+        }
     });
 
     let deadline = Instant::now() + SHELL_PROBE_TIMEOUT;
-    let exited_ok = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break status.success(),
-            Ok(None) if Instant::now() < deadline => {
-                thread::sleep(Duration::from_millis(50));
+    let mut collected = Vec::new();
+    let mut child_exited_ok = false;
+
+    loop {
+        if let Some(remaining) = deadline.checked_duration_since(Instant::now()) {
+            match rx.recv_timeout(remaining.min(Duration::from_millis(50))) {
+                Ok(chunk) => {
+                    collected.extend_from_slice(&chunk);
+                    let text = String::from_utf8_lossy(&collected);
+                    if let Some(extracted) = extract_delimited_path(&text) {
+                        if matches!(child.try_wait(), Ok(None)) {
+                            let _ = child.kill();
+                            let _ = child.wait();
+                        }
+                        return Some(extracted);
+                    }
+                    continue;
+                }
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    if let Ok(Some(status)) = child.try_wait() {
+                        child_exited_ok = status.success();
+                    }
+                    break;
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
             }
-            _ => {
+        } else {
+            break;
+        }
+
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                child_exited_ok = status.success();
+                // Drain any already-buffered bytes without blocking indefinitely if a background
+                // child inherited stdout and keeps the write end open.
+                let drain_deadline = Instant::now() + Duration::from_millis(150);
+                while let Some(rem) = drain_deadline.checked_duration_since(Instant::now()) {
+                    match rx.recv_timeout(rem) {
+                        Ok(chunk) => {
+                            collected.extend_from_slice(&chunk);
+                            let text = String::from_utf8_lossy(&collected);
+                            if text.contains(PATH_END_MARKER) {
+                                break;
+                            }
+                        }
+                        Err(_) => break,
+                    }
+                }
+                break;
+            }
+            Ok(None) => {}
+            Err(_) => {
                 let _ = child.kill();
                 let _ = child.wait();
                 return None;
             }
         }
-    };
-
-    if !exited_ok {
-        return None;
     }
-    let bytes = reader.join().ok()?;
-    let text = String::from_utf8_lossy(&bytes);
+
+    if !child_exited_ok {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+    let text = String::from_utf8_lossy(&collected);
     extract_delimited_path(&text)
 }
 

@@ -279,13 +279,19 @@ if (process.platform === 'darwin') {
     : triple.startsWith('x86_64')
       ? 'x64'
       : null;
-  if (
-    !process.env.COLAB_DESKTOP_NODE_BIN?.trim() &&
-    expectedArch &&
-    process.arch !== expectedArch
-  ) {
+  const expectedPlatform = triple.includes('apple-darwin')
+    ? 'darwin'
+    : triple.includes('windows')
+      ? 'win32'
+      : triple.includes('linux')
+        ? 'linux'
+        : null;
+  const isCrossTarget =
+    (expectedArch !== null && process.arch !== expectedArch) ||
+    (expectedPlatform !== null && process.platform !== expectedPlatform);
+  if (!process.env.COLAB_DESKTOP_NODE_BIN?.trim() && isCrossTarget) {
     throw new Error(
-      `Cross-target Node sidecar mismatch: host arch is ${process.arch} but target triple is ${triple}. Set COLAB_DESKTOP_NODE_BIN to the matching Node binary.`,
+      `Cross-target Node sidecar mismatch: host is ${process.platform}-${process.arch} but target triple is ${triple}. Set COLAB_DESKTOP_NODE_BIN to the matching Node binary.`,
     );
   }
 
@@ -297,9 +303,11 @@ if (process.platform === 'darwin') {
     fs.chmodSync(nodeBinDest, 0o755);
   }
 
-  const nodeVersion = execFileSync(nodeBinDest, ['-v'], {
-    encoding: 'utf8',
-  }).trim();
+  const nodeVersion = isCrossTarget
+    ? `skipped (cross-target ${triple})`
+    : execFileSync(nodeBinDest, ['-v'], {
+        encoding: 'utf8',
+      }).trim();
 
   console.log('[tauri-sidecar] Prepared successfully:');
   console.log(`  - Target triple : ${triple}`);

@@ -13,6 +13,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { ApiClientError, apiRequest, formatLocalTime } from '@/lib/api-client';
+import { useCopyFeedback } from '@/lib/hooks/use-copy-feedback';
 import type { CliStatusResult } from '@/lib/schemas/cli';
 
 interface CliDiagnosticsDrawerProps {
@@ -41,7 +42,7 @@ export function CliDiagnosticsDrawer({
   const [saving, setSaving] = useState(false);
   const [rechecking, setRechecking] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const { copiedKey, copyText } = useCopyFeedback(1_500);
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -65,15 +66,7 @@ export function CliDiagnosticsDrawer({
   };
 
   const handleCopy = async (key: string, text: string) => {
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopiedKey(key);
-      setTimeout(() => {
-        setCopiedKey((curr) => (curr === key ? null : curr));
-      }, 1500);
-    } catch {
-      // Clipboard may be unavailable in restricted contexts
-    }
+    await copyText(key, text);
   };
 
   const handleRecheck = async () => {
@@ -145,9 +138,9 @@ export function CliDiagnosticsDrawer({
       <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4">
         <div className="flex items-center gap-2.5">
           <Terminal className="h-5 w-5 text-slate-700" />
-          <h1 id="cli-drawer-title" className="text-base font-semibold">
+          <h2 id="cli-drawer-title" className="text-base font-semibold">
             本地 Colab CLI 诊断与路径配置
-          </h1>
+          </h2>
         </div>
         <button
           type="button"

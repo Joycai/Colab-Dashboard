@@ -24,6 +24,7 @@ import {
 import { useConsole } from '@/components/console-provider';
 import { DriveMountModal } from '@/components/studio/drive-mount-modal';
 import { ApiClientError, apiRequest } from '@/lib/api-client';
+import { useCopyFeedback } from '@/lib/hooks/use-copy-feedback';
 import {
   generateOpenAiClientSnippets,
   getHfGgufLlmGpuProfile,
@@ -122,7 +123,7 @@ export function LlmGatewayWorkspace() {
   const [showLogs, setShowLogs] = useState(false);
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [snippetTab, setSnippetTab] = useState<SnippetTab>('python');
-  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const { copiedKey, copyText } = useCopyFeedback(1_600);
 
   // Smoke chat tester state
   const [systemPrompt, setSystemPrompt] = useState('You are a helpful assistant.');
@@ -391,9 +392,7 @@ export function LlmGatewayWorkspace() {
   };
 
   const handleCopy = async (key: string, value: string) => {
-    await navigator.clipboard.writeText(value).catch(() => undefined);
-    setCopiedKey(key);
-    setTimeout(() => setCopiedKey(null), 1600);
+    await copyText(key, value);
   };
 
   const displayBaseUrl =
