@@ -61,7 +61,7 @@ describe('HTML5 number input stepMismatch regression guards', () => {
     expect(llmWorkspace).toMatch(/id="llm-ctx-size"[\s\S]{0,160}step=\{1\}/);
 
     const presetModal = fs.readFileSync(
-      path.join(repoRoot, 'src/components/presets/preset-editor-modal.tsx'),
+      path.join(repoRoot, 'src/components/presets/editor/llm-deployment-fields.tsx'),
       'utf8',
     );
     expect(presetModal).not.toMatch(/id="preset-llm-ctx"[\s\S]{0,160}step=\{1024\}/);
