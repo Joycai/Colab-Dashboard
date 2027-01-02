@@ -103,7 +103,7 @@ describe('HTML5 number input stepMismatch regression guards', () => {
     expect(charFormSources).not.toMatch(/step=\{0\.1\}/);
 
     const genPanel = fs.readFileSync(
-      path.join(repoRoot, 'src/components/director/generation-panel.tsx'),
+      path.join(repoRoot, 'src/components/director/generation/mcp-generation-tab.tsx'),
       'utf8',
     );
     expect(genPanel).toContain("step={type === 'integer' ? 1 : 'any'}");

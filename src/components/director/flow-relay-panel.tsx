@@ -1,20 +1,10 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  Camera,
-  Check,
-  Copy,
-  ExternalLink,
-  FolderOpen,
-  Image as ImageIcon,
-  Loader2,
-  Plus,
-  RefreshCw,
-  Settings2,
-  Sparkles,
-  Upload,
-} from 'lucide-react';
+import { Copy, ExternalLink, FolderOpen, Settings2 } from 'lucide-react';
+import { ClipFrameExtractor } from '@/components/director/flow-relay/clip-frame-extractor';
+import { LlmSettingsPopover } from '@/components/director/flow-relay/llm-settings-popover';
+import { StoryContinuationComposer } from '@/components/director/flow-relay/story-continuation-composer';
 import { ApiClientError, apiRequest } from '@/lib/api-client';
 import { useCopyFeedback } from '@/lib/hooks/use-copy-feedback';
 import {
@@ -38,7 +28,10 @@ interface FlowRelayPanelProps {
   activePrompt: string;
   refs: SelectedReferenceItem[];
   firstFrame: SelectedReferenceItem | null;
-  onApplyVideoPrompt: (prompt: string, ensureFrame?: SelectedReferenceItem | null) => void;
+  onApplyVideoPrompt: (
+    prompt: string,
+    ensureFrame?: SelectedReferenceItem | null,
+  ) => void;
   onApplyRefImagePrompt: (prompt: string) => void;
   onAddShotFromOption: (opt: DirectorContinuationOption) => void;
   onAddReference: (item: SelectedReferenceItem) => void;
@@ -47,19 +40,6 @@ interface FlowRelayPanelProps {
   onProjectMutated: () => Promise<void>;
   notify: (notice: { type: 'success' | 'error'; message: string }) => void;
 }
-
-const FLOW_MODE_LABELS: Record<DirectorContinuationOption['recommendedFlowMode'], string> = {
-  extend: 'Flow · Extend',
-  frames_to_video: 'Flow · Frames',
-  ingredients_to_video: 'Flow · Ingredients',
-};
-
-const TRANSITION_LABELS: Record<DirectorContinuationOption['transitionType'], string> = {
-  extend: '顺延续拍',
-  cut: '同场切镜',
-  'reverse-shot': '正反打',
-  'new-scene': '转场新场景',
-};
 
 export function FlowRelayPanel({
   project,
@@ -78,26 +58,29 @@ export function FlowRelayPanel({
   notify,
 }: FlowRelayPanelProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  const projectVideos = useMemo(() => {
-    const all = [
-      ...project.outputs.dailies,
-      ...project.outputs.selected,
-      ...project.outputs.edits,
-    ];
-    return all.filter((item) => item.kind === 'video');
-  }, [project.outputs]);
+  const projectVideos = useMemo(
+    () =>
+      [
+        ...project.outputs.dailies,
+        ...project.outputs.selected,
+        ...project.outputs.edits,
+      ].filter((item) => item.kind === 'video'),
+    [project.outputs],
+  );
 
   const [selectedVideoRel, setSelectedVideoRel] = useState<string>('');
   const [downloads, setDownloads] = useState<DownloadCandidate[]>([]);
   const [selectedDownload, setSelectedDownload] = useState<string>('');
   const [importingClip, setImportingClip] = useState(false);
   const [capturingFrame, setCapturingFrame] = useState(false);
-  const [extractedFrames, setExtractedFrames] = useState<SelectedReferenceItem[]>([]);
+  const [extractedFrames, setExtractedFrames] = useState<
+    SelectedReferenceItem[]
+  >([]);
 
-  // Story continuation state
-  const [llmConfig, setLlmConfig] = useState<PublicDirectorLlmConfig | null>(null);
+  const [llmConfig, setLlmConfig] = useState<PublicDirectorLlmConfig | null>(
+    null,
+  );
   const [llmMode, setLlmMode] = useState<DirectorLlmMode>('colab-llm');
   const [colabSession, setColabSession] = useState<string>('');
   const [showLlmSettings, setShowLlmSettings] = useState(false);
@@ -117,12 +100,18 @@ export function FlowRelayPanel({
   const [clipSummary, setClipSummary] = useState('');
   const [directionHint, setDirectionHint] = useState('');
   const [generating, setGenerating] = useState(false);
-  const [result, setResult] = useState<DirectorContinuationResponse | null>(null);
-  const { copiedKey: copiedId, copyText: copyWithFeedback } = useCopyFeedback(1_600);
+  const [result, setResult] = useState<DirectorContinuationResponse | null>(
+    null,
+  );
+  const { copiedKey: copiedId, copyText: copyWithFeedback } =
+    useCopyFeedback(1_600);
   const [revealing, setRevealing] = useState(false);
 
   const selectedVideo = useMemo(
-    () => projectVideos.find((v) => v.relPath === selectedVideoRel) ?? projectVideos[0] ?? null,
+    () =>
+      projectVideos.find((v) => v.relPath === selectedVideoRel) ??
+      projectVideos[0] ??
+      null,
     [projectVideos, selectedVideoRel],
   );
 
@@ -140,7 +129,9 @@ export function FlowRelayPanel({
 
   const refreshDownloads = useCallback(async () => {
     try {
-      const items = await apiRequest<DownloadCandidate[]>('/api/director/flow/downloads');
+      const items = await apiRequest<DownloadCandidate[]>(
+        '/api/director/flow/downloads',
+      );
       setDownloads(items);
       const firstVideo = items.find((i) => i.kind === 'video') ?? items[0];
       if (firstVideo) {
@@ -153,7 +144,9 @@ export function FlowRelayPanel({
 
   const refreshLlmConfig = useCallback(async () => {
     try {
-      const cfg = await apiRequest<PublicDirectorLlmConfig>('/api/director/flow/llm-config');
+      const cfg = await apiRequest<PublicDirectorLlmConfig>(
+        '/api/director/flow/llm-config',
+      );
       setLlmConfig(cfg);
       setLlmMode(cfg.mode);
       setDraftBaseUrl(cfg.baseUrl);
@@ -174,21 +167,25 @@ export function FlowRelayPanel({
     if (!selectedDownload) return;
     setImportingClip(true);
     try {
-      const saved = await apiRequest<ProjectMediaFile>('/api/director/flow/downloads', {
-        method: 'POST',
-        body: JSON.stringify({
-          projectId: project.summary.id,
-          filename: selectedDownload,
-          shotId: activeShotId ?? undefined,
-        }),
-      });
+      const saved = await apiRequest<ProjectMediaFile>(
+        '/api/director/flow/downloads',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            projectId: project.summary.id,
+            filename: selectedDownload,
+            shotId: activeShotId ?? undefined,
+          }),
+        },
+      );
       await onProjectMutated();
       setSelectedVideoRel(saved.relPath);
       notify({ type: 'success', message: `已从下载目录导入：${saved.name}` });
     } catch (err) {
       notify({
         type: 'error',
-        message: err instanceof ApiClientError ? err.message : '导入下载文件失败',
+        message:
+          err instanceof ApiClientError ? err.message : '导入下载文件失败',
       });
     } finally {
       setImportingClip(false);
@@ -202,10 +199,10 @@ export function FlowRelayPanel({
       form.append('file', file);
       form.append('projectId', project.summary.id);
       if (activeShotId) form.append('shotId', activeShotId);
-      const uploaded = await apiRequest<ProjectMediaFile>('/api/director/flow/downloads', {
-        method: 'POST',
-        body: form,
-      });
+      const uploaded = await apiRequest<ProjectMediaFile>(
+        '/api/director/flow/downloads',
+        { method: 'POST', body: form },
+      );
       await onProjectMutated();
       setSelectedVideoRel(uploaded.relPath);
       notify({ type: 'success', message: `已导入 Flow 片段：${uploaded.name}` });
@@ -232,7 +229,11 @@ export function FlowRelayPanel({
 
     setCapturingFrame(true);
     try {
-      if (seekToEnd && Number.isFinite(video.duration) && video.duration > 0.1) {
+      if (
+        seekToEnd &&
+        Number.isFinite(video.duration) &&
+        video.duration > 0.1
+      ) {
         const targetTime = Math.max(0, video.duration - 0.08);
         if (Math.abs(video.currentTime - targetTime) > 0.05) {
           await new Promise<void>((resolve) => {
@@ -256,7 +257,10 @@ export function FlowRelayPanel({
       ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
       const dataUrl = canvas.toDataURL('image/png');
 
-      const stamp = new Date().toISOString().replace(/[-:T.Z]/g, '').slice(0, 14);
+      const stamp = new Date()
+        .toISOString()
+        .replace(/[-:T.Z]/g, '')
+        .slice(0, 14);
       const label = seekToEnd ? 'tail' : 'key';
       const filename = `${activeShotId || 'flow'}_${label}_${stamp}.png`;
 
@@ -280,9 +284,7 @@ export function FlowRelayPanel({
         source: { type: 'studio_asset', assetId: staged.asset.id },
       };
       setExtractedFrames((prev) => [item, ...prev].slice(0, 6));
-      if (seekToEnd) {
-        onSetFirstFrame(item);
-      }
+      if (seekToEnd) onSetFirstFrame(item);
       await onProjectMutated();
       notify({
         type: 'success',
@@ -323,7 +325,8 @@ export function FlowRelayPanel({
     } catch (err) {
       notify({
         type: 'error',
-        message: err instanceof ApiClientError ? err.message : '保存 LLM 配置失败',
+        message:
+          err instanceof ApiClientError ? err.message : '保存 LLM 配置失败',
       });
     } finally {
       setSavingCfg(false);
@@ -336,7 +339,10 @@ export function FlowRelayPanel({
       return;
     }
     if (llmMode === 'colab-llm' && !colabSession) {
-      notify({ type: 'error', message: '请选择运行中的 Colab LLM 实例，或切换到外部 API' });
+      notify({
+        type: 'error',
+        message: '请选择运行中的 Colab LLM 实例，或切换到外部 API',
+      });
       return;
     }
 
@@ -359,9 +365,11 @@ export function FlowRelayPanel({
             characterIds: selectedCharIds,
             sceneId: selectedSceneId || undefined,
             extractedFrameAssetIds: frameAssetIds,
-            sendFramesToVision: llmMode === 'openai-compatible' && sendFramesToVision,
+            sendFramesToVision:
+              llmMode === 'openai-compatible' && sendFramesToVision,
             llmMode,
-            colabSessionName: llmMode === 'colab-llm' ? colabSession : undefined,
+            colabSessionName:
+              llmMode === 'colab-llm' ? colabSession : undefined,
             optionCount: 3,
           }),
         },
@@ -374,7 +382,8 @@ export function FlowRelayPanel({
     } catch (err) {
       notify({
         type: 'error',
-        message: err instanceof ApiClientError ? err.message : 'AI 推演下一步失败',
+        message:
+          err instanceof ApiClientError ? err.message : 'AI 推演下一步失败',
       });
     } finally {
       setGenerating(false);
@@ -383,11 +392,11 @@ export function FlowRelayPanel({
 
   const copyText = async (key: string, text: string) => {
     const ok = await copyWithFeedback(key, text);
-    if (ok) {
-      notify({ type: 'success', message: '已复制到剪贴板' });
-    } else {
-      notify({ type: 'error', message: '复制失败，请手动选中复制' });
-    }
+    notify(
+      ok
+        ? { type: 'success', message: '已复制到剪贴板' }
+        : { type: 'error', message: '复制失败，请手动选中复制' },
+    );
   };
 
   const handleRevealInFinder = async () => {
@@ -439,162 +448,26 @@ export function FlowRelayPanel({
 
   return (
     <div className="space-y-4">
-      {/* 1. Import Flow clip & extract tail frame */}
-      <div className="space-y-2.5 rounded-xl border border-slate-200 bg-slate-50/60 p-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-xs font-semibold text-slate-900">
-            1. 导入 Google Flow 片段并抽取尾帧
-          </h3>
-          <div className="flex flex-wrap items-center gap-1.5">
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept="video/mp4,video/quicktime,video/webm"
-              className="hidden"
-              onChange={(e) => {
-                const file = e.target.files?.[0];
-                if (file) void handleUploadClip(file);
-                e.target.value = '';
-              }}
-            />
-            <button
-              type="button"
-              disabled={importingClip}
-              onClick={() => fileInputRef.current?.click()}
-              className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50"
-            >
-              <Upload className="h-3 w-3" />
-              <span>上传视频</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => void refreshDownloads()}
-              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] text-slate-600 hover:bg-slate-100"
-              title="刷新 ~/Downloads 最近视频"
-            >
-              <RefreshCw className="h-3 w-3" />
-            </button>
-          </div>
-        </div>
+      <ClipFrameExtractor
+        downloads={downloads}
+        selectedDownload={selectedDownload}
+        onSelectDownload={setSelectedDownload}
+        importingClip={importingClip}
+        onRefreshDownloads={() => void refreshDownloads()}
+        onImportDownload={() => void handleImportDownload()}
+        onUploadClip={(file) => void handleUploadClip(file)}
+        projectVideos={projectVideos}
+        selectedVideo={selectedVideo}
+        onSelectVideoRel={setSelectedVideoRel}
+        videoRef={videoRef}
+        capturingFrame={capturingFrame}
+        onCaptureFrame={(seekToEnd) => void captureVideoFrame(seekToEnd)}
+        extractedFrames={extractedFrames}
+        onAddReference={onAddReference}
+        onSetFirstFrame={onSetFirstFrame}
+        onSpawnStandee={onSpawnStandee}
+      />
 
-        <div className="flex flex-wrap items-center gap-2">
-          <select
-            aria-label="下载目录最近视频"
-            value={selectedDownload}
-            onChange={(e) => setSelectedDownload(e.target.value)}
-            className="min-w-[200px] flex-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs"
-          >
-            {downloads.length === 0 ? (
-              <option value="">~/Downloads 暂无媒体文件</option>
-            ) : (
-              downloads.map((d) => (
-                <option key={d.filename} value={d.filename}>
-                  [{d.kind === 'video' ? '视频' : '图'}] {d.filename}
-                </option>
-              ))
-            )}
-          </select>
-          <button
-            type="button"
-            disabled={importingClip || !selectedDownload}
-            onClick={() => void handleImportDownload()}
-            className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-2.5 py-1 text-xs font-medium text-white hover:bg-slate-800 disabled:opacity-50"
-          >
-            {importingClip && <Loader2 className="h-3 w-3 animate-spin" />}
-            <span>从下载导入 dailies/</span>
-          </button>
-        </div>
-
-        {projectVideos.length > 0 && (
-          <div className="space-y-2">
-            <div className="flex flex-wrap items-center gap-2">
-              <select
-                aria-label="选择项目视频"
-                value={selectedVideo?.relPath ?? ''}
-                onChange={(e) => setSelectedVideoRel(e.target.value)}
-                className="min-w-0 flex-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 font-mono text-[11px]"
-              >
-                {projectVideos.map((v) => (
-                  <option key={v.relPath} value={v.relPath}>
-                    {v.relPath}
-                  </option>
-                ))}
-              </select>
-              <button
-                type="button"
-                disabled={capturingFrame || !selectedVideo}
-                onClick={() => void captureVideoFrame(true)}
-                className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
-              >
-                {capturingFrame ? (
-                  <Loader2 className="h-3 w-3 animate-spin" />
-                ) : (
-                  <Camera className="h-3 w-3" />
-                )}
-                <span>一键抽取尾帧</span>
-              </button>
-              <button
-                type="button"
-                disabled={capturingFrame || !selectedVideo}
-                onClick={() => void captureVideoFrame(false)}
-                className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50"
-              >
-                <span>截取当前帧</span>
-              </button>
-            </div>
-
-            {selectedVideo && (
-              <video
-                ref={videoRef}
-                key={selectedVideo.url}
-                src={selectedVideo.url}
-                controls
-                crossOrigin="anonymous"
-                className="max-h-56 w-full rounded-xl border border-slate-200 bg-black"
-              />
-            )}
-          </div>
-        )}
-
-        {extractedFrames.length > 0 && (
-          <div className="flex flex-wrap gap-2 pt-1">
-            {extractedFrames.map((f) => (
-              <div
-                key={f.key}
-                className="w-28 overflow-hidden rounded-lg border border-slate-200 bg-white"
-              >
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={f.url} alt={f.label} className="h-16 w-full object-cover" />
-                <div className="flex gap-0.5 p-1">
-                  <button
-                    type="button"
-                    onClick={() => onAddReference(f)}
-                    className="flex-1 rounded bg-slate-900 px-1 py-0.5 text-[9px] text-white"
-                  >
-                    +参考
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onSetFirstFrame(f)}
-                    className="rounded border border-slate-200 px-1 py-0.5 text-[9px] text-slate-700"
-                  >
-                    首帧
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onSpawnStandee('Flow帧', f.url)}
-                    className="rounded border border-indigo-200 bg-indigo-50 px-1 py-0.5 text-[9px] text-indigo-700"
-                  >
-                    立牌
-                  </button>
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
-
-      {/* 2. AI Story Continuation */}
       <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-xs font-semibold text-slate-900">
@@ -638,18 +511,24 @@ export function FlowRelayPanel({
 
         {llmMode === 'colab-llm' && (
           <div className="flex items-center gap-2 text-xs">
-            <span className="shrink-0 text-[11px] text-slate-500">LLM 实例：</span>
+            <span className="shrink-0 text-[11px] text-slate-500">
+              LLM 实例：
+            </span>
             <select
               value={colabSession}
               onChange={(e) => setColabSession(e.target.value)}
               className="flex-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs"
             >
               {readyInstances.length === 0 ? (
-                <option value="">无运行中 Colab 实例（可切至「外部 API」）</option>
+                <option value="">
+                  无运行中 Colab 实例（可切至「外部 API」）
+                </option>
               ) : (
                 readyInstances.map((inst) => (
                   <option key={inst.endpoint} value={inst.sessionName}>
-                    {inst.sessionName} · {inst.acceleratorModel ?? inst.acceleratorType.toUpperCase()}
+                    {inst.sessionName} ·{' '}
+                    {inst.acceleratorModel ??
+                      inst.acceleratorType.toUpperCase()}
                   </option>
                 ))
               )}
@@ -657,289 +536,61 @@ export function FlowRelayPanel({
           </div>
         )}
 
-        {(showLlmSettings || llmMode === 'openai-compatible') && (
-          <div className="space-y-2 rounded-lg border border-slate-200 bg-slate-50 p-2.5 text-xs">
-            {llmMode === 'openai-compatible' && (
-              <div className="flex items-center justify-between gap-2">
-                <span className="truncate font-mono text-[10px] text-slate-600">
-                  {llmConfig?.model ?? 'gemini-2.5-flash'} · {llmConfig?.hasApiKey ? '已配 Key' : '未配 Key'}
-                </span>
-                <label className="inline-flex items-center gap-1 text-[11px] text-slate-700">
-                  <input
-                    type="checkbox"
-                    checked={sendFramesToVision}
-                    onChange={(e) => setSendFramesToVision(e.target.checked)}
-                    className="h-3.5 w-3.5 rounded border-slate-300"
-                  />
-                  <span>将抽取尾帧发给视觉模型</span>
-                </label>
-              </div>
-            )}
-
-            {showLlmSettings && (
-              <div className="space-y-2 border-t border-slate-200 pt-2">
-                <input
-                  type="url"
-                  value={draftBaseUrl}
-                  onChange={(e) => setDraftBaseUrl(e.target.value)}
-                  placeholder="https://generativelanguage.googleapis.com/v1beta/openai"
-                  className="w-full rounded-md border border-slate-300 bg-white px-2 py-1 font-mono text-[11px]"
-                />
-                <div className="grid grid-cols-2 gap-2">
-                  <input
-                    type="text"
-                    value={draftModel}
-                    onChange={(e) => setDraftModel(e.target.value)}
-                    placeholder="gemini-2.5-flash"
-                    className="rounded-md border border-slate-300 bg-white px-2 py-1 font-mono text-[11px]"
-                  />
-                  <div className="flex items-center gap-1">
-                    <input
-                      type="password"
-                      value={draftApiKey === SECRET_KEEP_SENTINEL ? '' : draftApiKey}
-                      onChange={(e) => setDraftApiKey(e.target.value)}
-                      placeholder={
-                        llmConfig?.hasApiKey && draftApiKey === SECRET_KEEP_SENTINEL
-                          ? `已保存 (${llmConfig.maskedApiKey})，留空保留`
-                          : '输入 API Key'
-                      }
-                      className="min-w-0 flex-1 rounded-md border border-slate-300 bg-white px-2 py-1 font-mono text-[11px]"
-                    />
-                    {llmConfig?.hasApiKey && draftApiKey === SECRET_KEEP_SENTINEL && (
-                      <button
-                        type="button"
-                        onClick={() => setDraftApiKey('')}
-                        className="shrink-0 rounded-md border border-rose-200 bg-rose-50 px-1.5 py-1 text-[10px] font-medium text-rose-700 hover:bg-rose-100"
-                      >
-                        清空
-                      </button>
-                    )}
-                  </div>
-                </div>
-                <div className="flex items-center justify-between">
-                  <label className="inline-flex items-center gap-1 text-[11px] text-slate-600">
-                    <input
-                      type="checkbox"
-                      checked={draftVision}
-                      onChange={(e) => setDraftVision(e.target.checked)}
-                      className="h-3.5 w-3.5 rounded border-slate-300"
-                    />
-                    <span>支持视觉多模态 (image_url)</span>
-                  </label>
-                  <button
-                    type="button"
-                    disabled={savingCfg}
-                    onClick={() => void handleSaveLlmConfig()}
-                    className="rounded-md bg-slate-900 px-3 py-1 text-[11px] font-medium text-white hover:bg-slate-800 disabled:opacity-50"
-                  >
-                    {savingCfg ? '保存中…' : '保存配置'}
-                  </button>
-                </div>
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* Character & Scene selectors */}
-        <div className="flex flex-wrap items-center gap-2 text-[11px]">
-          <span className="text-slate-500">角色：</span>
-          {project.references.characters.map((c) => {
-            const checked = selectedCharIds.includes(c.id);
-            return (
-              <button
-                key={c.id}
-                type="button"
-                onClick={() =>
-                  setSelectedCharIds((prev) =>
-                    checked ? prev.filter((id) => id !== c.id) : [...prev, c.id],
-                  )
-                }
-                className={`rounded-full px-2 py-0.5 font-medium transition-colors ${
-                  checked
-                    ? 'bg-slate-900 text-white'
-                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                }`}
-              >
-                {c.displayName}
-              </button>
-            );
-          })}
-          {project.references.scenes.length > 0 && (
-            <select
-              aria-label="当前场景"
-              value={selectedSceneId}
-              onChange={(e) => setSelectedSceneId(e.target.value)}
-              className="ml-auto rounded-lg border border-slate-200 bg-white px-2 py-0.5 text-[11px]"
-            >
-              <option value="">自动场景</option>
-              {project.references.scenes.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.displayName}
-                </option>
-              ))}
-            </select>
-          )}
-        </div>
-
-        <textarea
-          rows={3}
-          value={clipSummary}
-          onChange={(e) => setClipSummary(e.target.value)}
-          placeholder="简述上一段 Google Flow 视频里发生了什么（例如：林知微推开藏宝阁二楼木门，月光洒在灰尘和木匣上，她停步看向发光的紫色吊坠…）"
-          className="w-full rounded-xl border border-slate-300 p-2.5 text-xs focus:border-slate-900 focus:outline-none"
+        <LlmSettingsPopover
+          llmMode={llmMode}
+          llmConfig={llmConfig}
+          showLlmSettings={showLlmSettings}
+          sendFramesToVision={sendFramesToVision}
+          onToggleSendFrames={setSendFramesToVision}
+          draftBaseUrl={draftBaseUrl}
+          onChangeBaseUrl={setDraftBaseUrl}
+          draftModel={draftModel}
+          onChangeModel={setDraftModel}
+          draftApiKey={draftApiKey}
+          onChangeApiKey={setDraftApiKey}
+          draftVision={draftVision}
+          onChangeVision={setDraftVision}
+          savingCfg={savingCfg}
+          onSaveConfig={() => void handleSaveLlmConfig()}
         />
 
-        <div className="flex flex-wrap items-center gap-2">
-          <input
-            type="text"
-            value={directionHint}
-            onChange={(e) => setDirectionHint(e.target.value)}
-            placeholder="期望发展方向（可选，如：更悬疑 / 触发变身 / 切特写反打）"
-            className="min-w-[200px] flex-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs"
-          />
-          <button
-            type="button"
-            disabled={generating || !clipSummary.trim()}
-            onClick={() => void handleGenerate()}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
-          >
-            {generating ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            ) : (
-              <Sparkles className="h-3.5 w-3.5" />
-            )}
-            <span>{generating ? '推演中…' : 'AI 推演下一步 (3 方案)'}</span>
-          </button>
-        </div>
-
-        {result && (
-          <div className="space-y-2.5 pt-2">
-            {result.options.map((opt) => (
-              <div
-                key={opt.id}
-                className="space-y-2 rounded-xl border border-slate-200 bg-slate-50/70 p-3 text-xs"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="font-semibold text-slate-900">{opt.title}</span>
-                  <div className="flex items-center gap-1">
-                    <span className="rounded bg-white px-1.5 py-0.5 text-[10px] font-medium text-slate-700">
-                      {TRANSITION_LABELS[opt.transitionType]}
-                    </span>
-                    <span className="rounded bg-indigo-100 px-1.5 py-0.5 font-mono text-[10px] font-medium text-indigo-800">
-                      {FLOW_MODE_LABELS[opt.recommendedFlowMode]}
-                    </span>
-                  </div>
-                </div>
-                <p className="text-[11px] leading-relaxed text-slate-700">
-                  {opt.storyBeat}
-                </p>
-                {opt.cameraAndMotion && (
-                  <p className="text-[11px] text-slate-500">
-                    机位/运镜：{opt.cameraAndMotion}
-                  </p>
-                )}
-
-                <div className="rounded-lg border border-slate-200 bg-white p-2">
-                  <div className="mb-1 flex items-center justify-between">
-                    <span className="text-[10px] font-semibold text-slate-600">
-                      Google Flow / H3 视频 Prompt
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => void copyText(`${opt.id}-v`, opt.flowVideoPrompt)}
-                      className="inline-flex items-center gap-1 text-[10px] text-indigo-700 hover:underline"
-                    >
-                      {copiedId === `${opt.id}-v` ? (
-                        <Check className="h-3 w-3" />
-                      ) : (
-                        <Copy className="h-3 w-3" />
-                      )}
-                      <span>复制</span>
-                    </button>
-                  </div>
-                  <p className="font-mono text-[10px] leading-relaxed text-slate-800">
-                    {opt.flowVideoPrompt}
-                  </p>
-                  {opt.flowVideoPromptZh && (
-                    <p className="mt-1 text-[10px] text-slate-500">
-                      {opt.flowVideoPromptZh}
-                    </p>
-                  )}
-                </div>
-
-                {opt.referenceImagePrompt && (
-                  <div className="rounded-lg border border-slate-200 bg-white p-2">
-                    <div className="mb-1 flex items-center justify-between">
-                      <span className="text-[10px] font-semibold text-slate-600">
-                        MCP 参考图 Prompt
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          void copyText(`${opt.id}-img`, opt.referenceImagePrompt)
-                        }
-                        className="inline-flex items-center gap-1 text-[10px] text-indigo-700 hover:underline"
-                      >
-                        {copiedId === `${opt.id}-img` ? (
-                          <Check className="h-3 w-3" />
-                        ) : (
-                          <Copy className="h-3 w-3" />
-                        )}
-                        <span>复制</span>
-                      </button>
-                    </div>
-                    <p className="font-mono text-[10px] leading-relaxed text-slate-700">
-                      {opt.referenceImagePrompt}
-                    </p>
-                  </div>
-                )}
-
-                <div className="flex flex-wrap gap-1.5 pt-1">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onApplyVideoPrompt(
-                        opt.flowVideoPrompt,
-                        extractedFrames[0] ?? firstFrame,
-                      )
-                    }
-                    className="rounded-lg bg-slate-900 px-2.5 py-1 text-[10px] font-medium text-white hover:bg-slate-800"
-                  >
-                    采用视频 Prompt → 右侧生成台
-                  </button>
-                  {opt.referenceImagePrompt && (
-                    <button
-                      type="button"
-                      onClick={() => onApplyRefImagePrompt(opt.referenceImagePrompt)}
-                      className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-[10px] font-medium text-indigo-800 hover:bg-indigo-100"
-                    >
-                      <ImageIcon className="h-3 w-3" />
-                      <span>参考图 Prompt → MCP 生图</span>
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => onAddShotFromOption(opt)}
-                    className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[10px] font-medium text-slate-700 hover:bg-slate-100"
-                  >
-                    <Plus className="h-3 w-3" />
-                    <span>加入分镜表</span>
-                  </button>
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
+        <StoryContinuationComposer
+          project={project}
+          selectedCharIds={selectedCharIds}
+          onToggleCharacter={(id) =>
+            setSelectedCharIds((prev) =>
+              prev.includes(id)
+                ? prev.filter((item) => item !== id)
+                : [...prev, id],
+            )
+          }
+          selectedSceneId={selectedSceneId}
+          onSelectSceneId={setSelectedSceneId}
+          clipSummary={clipSummary}
+          onChangeClipSummary={setClipSummary}
+          directionHint={directionHint}
+          onChangeDirectionHint={setDirectionHint}
+          generating={generating}
+          onGenerate={() => void handleGenerate()}
+          result={result}
+          copiedId={copiedId}
+          onCopyText={(key, text) => void copyText(key, text)}
+          extractedFrames={extractedFrames}
+          firstFrame={firstFrame}
+          onApplyVideoPrompt={onApplyVideoPrompt}
+          onApplyRefImagePrompt={onApplyRefImagePrompt}
+          onAddShotFromOption={onAddShotFromOption}
+        />
       </div>
 
-      {/* 3. Hand back to Google Flow */}
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-indigo-200 bg-indigo-50/50 p-3">
         <div className="min-w-0">
           <p className="text-xs font-semibold text-indigo-950">
             3. 送回 Google Flow 续拍资产包
           </p>
           <p className="truncate text-[11px] text-indigo-800/80">
-            当前已备：首帧 {firstFrame ? '1' : '0'} 张 · 参考图 {refs.length} 张 · 提示词 {activePrompt.trim().length} 字
+            当前已备：首帧 {firstFrame ? '1' : '0'} 张 · 参考图 {refs.length}{' '}
+            张 · 提示词 {activePrompt.trim().length} 字
           </p>
         </div>
 
