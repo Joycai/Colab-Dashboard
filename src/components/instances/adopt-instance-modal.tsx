@@ -219,6 +219,9 @@ export function AdoptInstanceModal({
     <dialog
       ref={dialogRef}
       aria-labelledby="adopt-instance-title"
+      onCancel={(e) => {
+        if (submitting) e.preventDefault();
+      }}
       onClose={() => {
         if (dialogRef.current) dialogRef.current.returnValue = '';
         if (!submitting) onClose();

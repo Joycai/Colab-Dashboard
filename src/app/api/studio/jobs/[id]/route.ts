@@ -49,7 +49,18 @@ export async function DELETE(
     }
 
     const url = new URL(request.url);
-    const mode = url.searchParams.get('mode') ?? 'remove';
+    const modeParam = z
+      .enum(['cancel', 'remove'])
+      .default('remove')
+      .safeParse(url.searchParams.get('mode') ?? undefined);
+    if (!modeParam.success) {
+      return errorJson(
+        'INVALID_INPUT',
+        'mode 参数仅支持 cancel 或 remove',
+        400,
+      );
+    }
+    const mode = modeParam.data;
 
     await cancelStudioJob(id);
     if (mode === 'cancel') {

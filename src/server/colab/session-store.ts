@@ -1,9 +1,9 @@
 import 'server-only';
-import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import type { ColabInstance } from '@/lib/schemas/instance';
+import { enqueueFileTask, writeJsonAtomic } from '@/server/fs/atomic-json-store';
 import { ColabAdapterError } from './errors';
 
 interface ColabCliSessionEntry {
@@ -81,17 +81,9 @@ async function writeSessionsMapAtomic(
 ): Promise<void> {
   const dir = path.dirname(filePath);
   await fs.mkdir(dir, { recursive: true, mode: 0o700 });
-  const tmpPath = path.join(
-    dir,
-    `${path.basename(filePath)}.${process.pid}.${randomUUID()}.tmp`,
-  );
-  const serialized = `${JSON.stringify(data, null, 2)}\n`;
   try {
-    await fs.writeFile(tmpPath, serialized, { encoding: 'utf8', mode: 0o600 });
-    await fs.chmod(tmpPath, 0o600);
-    await fs.rename(tmpPath, filePath);
+    await writeJsonAtomic(filePath, data, { mode: 0o600 });
   } catch (err) {
-    await fs.unlink(tmpPath).catch(() => undefined);
     throw new ColabAdapterError(
       'CLI_EXEC_ERROR',
       '写入本地 colab-cli sessions.json 失败',
@@ -117,35 +109,37 @@ export async function registerAdoptedSessionEntry(params: {
   sessionsFilePath?: string;
 }): Promise<void> {
   const filePath = params.sessionsFilePath ?? resolveColabCliSessionsPath();
-  const sessions = await readSessionsMap(filePath);
+  await enqueueFileTask(filePath, async () => {
+    const sessions = await readSessionsMap(filePath);
 
-  for (const [key, value] of Object.entries(sessions)) {
-    if (
-      key !== params.sessionName &&
-      isPlainRecord(value) &&
-      value.endpoint === params.instance.endpoint
-    ) {
-      delete sessions[key];
+    for (const [key, value] of Object.entries(sessions)) {
+      if (
+        key !== params.sessionName &&
+        isPlainRecord(value) &&
+        value.endpoint === params.instance.endpoint
+      ) {
+        delete sessions[key];
+      }
     }
-  }
 
-  const entry: ColabCliSessionEntry = {
-    name: params.sessionName,
-    token: '',
-    url: '',
-    endpoint: params.instance.endpoint,
-    token_expires_at: null,
-    variant: mapVariant(params.instance),
-    accelerator: mapAccelerator(params.instance),
-    machine_shape: params.instance.highMem ? 'HIGH_RAM' : 'STANDARD',
-    kernel_id: null,
-    session_id: null,
-    last_execution: null,
-    running: null,
-  };
+    const entry: ColabCliSessionEntry = {
+      name: params.sessionName,
+      token: '',
+      url: '',
+      endpoint: params.instance.endpoint,
+      token_expires_at: null,
+      variant: mapVariant(params.instance),
+      accelerator: mapAccelerator(params.instance),
+      machine_shape: params.instance.highMem ? 'HIGH_RAM' : 'STANDARD',
+      kernel_id: null,
+      session_id: null,
+      last_execution: null,
+      running: null,
+    };
 
-  sessions[params.sessionName] = entry;
-  await writeSessionsMapAtomic(filePath, sessions);
+    sessions[params.sessionName] = entry;
+    await writeSessionsMapAtomic(filePath, sessions);
+  });
 }
 
 export async function removeSessionEntry(
@@ -153,17 +147,19 @@ export async function removeSessionEntry(
   sessionsFilePath?: string,
 ): Promise<void> {
   const filePath = sessionsFilePath ?? resolveColabCliSessionsPath();
-  let sessions: Record<string, unknown>;
-  try {
-    sessions = await readSessionsMap(filePath);
-  } catch {
-    return;
-  }
+  await enqueueFileTask(filePath, async () => {
+    let sessions: Record<string, unknown>;
+    try {
+      sessions = await readSessionsMap(filePath);
+    } catch {
+      return;
+    }
 
-  if (!(sessionName in sessions)) {
-    return;
-  }
+    if (!(sessionName in sessions)) {
+      return;
+    }
 
-  delete sessions[sessionName];
-  await writeSessionsMapAtomic(filePath, sessions);
+    delete sessions[sessionName];
+    await writeSessionsMapAtomic(filePath, sessions);
+  });
 }

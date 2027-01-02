@@ -8,6 +8,7 @@ import { locateColabBinary, locateSshBinary } from '@/server/colab/locator';
 import { redactSensitiveText } from '@/server/colab/redactor';
 import { getServerEnv } from '@/server/config/env';
 import { readSettings } from '@/server/config/settings-store';
+import { assertLoopbackHttpUrl } from '@/server/http/url-guard';
 import {
   registerProcessCleanup,
   terminateChildProcess,
@@ -43,6 +44,7 @@ interface InFlightLlmTunnel {
 interface LlmTunnelGlobalStore {
   tunnels: Map<string, ManagedLlmTunnel>;
   inFlight: Map<string, InFlightLlmTunnel>;
+  generations: Map<string, number>;
 }
 
 const globalForLlmTunnels = globalThis as typeof globalThis & {
@@ -54,9 +56,10 @@ function getLlmTunnelStore(): LlmTunnelGlobalStore {
     globalForLlmTunnels.__colabDashboardLlmTunnels = {
       tunnels: new Map(),
       inFlight: new Map(),
+      generations: new Map(),
     };
+    registerProcessCleanup('llm-tunnels', closeAllLlmTunnels);
   }
-  registerProcessCleanup('llm-tunnels', closeAllLlmTunnels);
   return globalForLlmTunnels.__colabDashboardLlmTunnels;
 }
 
@@ -113,9 +116,15 @@ export async function probeLlmServer(
   apiKey?: string | null,
   timeoutMs = 2_000,
 ): Promise<{ serverReady: boolean; loadedModels: string[] }> {
+  let safeBase: string;
+  try {
+    safeBase = assertLoopbackHttpUrl(localUrl).origin;
+  } catch {
+    return { serverReady: false, loadedModels: [] };
+  }
   let serverReady = false;
   try {
-    const healthResp = await fetch(`${localUrl}/health`, {
+    const healthResp = await fetch(`${safeBase}/health`, {
       signal: AbortSignal.timeout(timeoutMs),
       cache: 'no-store',
     });
@@ -131,7 +140,7 @@ export async function probeLlmServer(
       if (apiKey?.trim()) {
         headers.Authorization = `Bearer ${apiKey.trim()}`;
       }
-      const modelsResp = await fetch(`${localUrl}/v1/models`, {
+      const modelsResp = await fetch(`${safeBase}/v1/models`, {
         headers,
         signal: AbortSignal.timeout(timeoutMs),
         cache: 'no-store',
@@ -270,6 +279,7 @@ export async function ensureLlmTunnel(options: {
     await pending.promise.catch(() => undefined);
   }
 
+  const startGen = store.generations.get(sessionName) ?? 0;
   const connectPromise = (async (): Promise<LlmTunnelStatus> => {
     const currentExisting = store.tunnels.get(sessionName);
     if (
@@ -336,7 +346,20 @@ export async function ensureLlmTunnel(options: {
       await allocatePreferredOrEphemeralPort(preferredLocalPort);
     const localUrl = `http://127.0.0.1:${localPort}`;
 
+    if ((store.generations.get(sessionName) ?? 0) !== startGen) {
+      throw new ColabAdapterError(
+        'CLI_EXEC_ERROR',
+        'LLM API SSH 隧道在建立过程中已被关闭',
+      );
+    }
+
     const sshBinary = await locateSshBinary();
+    if ((store.generations.get(sessionName) ?? 0) !== startGen) {
+      throw new ColabAdapterError(
+        'CLI_EXEC_ERROR',
+        'LLM API SSH 隧道在建立过程中已被关闭',
+      );
+    }
     let stderrTail = '';
     const child = spawn(
       sshBinary,
@@ -478,6 +501,7 @@ export async function ensureLlmTunnel(options: {
 
 export function closeLlmTunnel(sessionName: string): boolean {
   const store = getLlmTunnelStore();
+  store.generations.set(sessionName, (store.generations.get(sessionName) ?? 0) + 1);
   store.inFlight.delete(sessionName);
   const entry = store.tunnels.get(sessionName);
   if (!entry) {
@@ -490,6 +514,12 @@ export function closeLlmTunnel(sessionName: string): boolean {
 
 export function closeAllLlmTunnels(): void {
   const store = getLlmTunnelStore();
+  for (const sessionName of store.inFlight.keys()) {
+    store.generations.set(sessionName, (store.generations.get(sessionName) ?? 0) + 1);
+  }
+  for (const sessionName of store.tunnels.keys()) {
+    store.generations.set(sessionName, (store.generations.get(sessionName) ?? 0) + 1);
+  }
   store.inFlight.clear();
   for (const entry of store.tunnels.values()) {
     terminateChildProcess(entry.child);

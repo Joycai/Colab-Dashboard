@@ -1,11 +1,13 @@
 import 'server-only';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { FORBIDDEN_MCP_ENV_KEYS } from '@/lib/schemas/director';
 import type {
   McpCallRequest,
   McpCallResult,
@@ -16,7 +18,8 @@ import type {
 } from '@/lib/schemas/director';
 import type { PublicStudioAsset, StudioAssetKind } from '@/lib/schemas/studio';
 import { ColabAdapterError } from '@/server/colab/errors';
-import { redactSensitiveText } from '@/server/colab/redactor';
+import { redactSensitiveText, redactWithExtraSecrets } from '@/server/colab/redactor';
+import { assertSafeOutboundUrl, fetchWithSafeRedirects } from '@/server/http/url-guard';
 import {
   getAssetWithAbsolutePath,
   MAX_VIDEO_UPLOAD_BYTES,
@@ -28,7 +31,7 @@ import { buildProjectFileUrl } from './project-scanner';
 import {
   resolveProjectRoot,
   resolveSafeExistingProjectPath,
-  resolveSafeProjectPath,
+  resolveSafeWritableProjectPath,
 } from './project-store';
 
 function inferMimeFromPath(filePath: string): {
@@ -55,17 +58,65 @@ function inferMimeFromPath(filePath: string): {
   return { mimeType: 'image/png', kind: 'image', ext: 'png' };
 }
 
+const DISALLOWED_STDIO_SHELLS = new Set([
+  'sh',
+  'bash',
+  'zsh',
+  'dash',
+  'fish',
+  'csh',
+  'tcsh',
+  'cmd',
+  'cmd.exe',
+  'powershell',
+  'powershell.exe',
+  'pwsh',
+  'pwsh.exe',
+]);
+
+const SENSITIVE_HOST_ENV_PREFIXES = [
+  'COLAB_',
+  'AWS_',
+  'GOOGLE_',
+  'OPENAI_',
+  'ANTHROPIC_',
+  'HF_TOKEN',
+  'HUGGING_FACE',
+  'GITHUB_TOKEN',
+];
+
 function buildStdioEnv(extraEnv: Record<string, string>): Record<string, string> {
   const merged: Record<string, string> = {};
   for (const [k, v] of Object.entries(process.env)) {
-    if (typeof v === 'string') {
-      merged[k] = v;
+    if (typeof v !== 'string') continue;
+    const upper = k.toUpperCase();
+    if (SENSITIVE_HOST_ENV_PREFIXES.some((prefix) => upper.startsWith(prefix))) {
+      continue;
     }
+    merged[k] = v;
   }
   for (const [k, v] of Object.entries(extraEnv)) {
+    if (FORBIDDEN_MCP_ENV_KEYS.has(k.toUpperCase())) {
+      continue;
+    }
     merged[k] = v;
   }
   return merged;
+}
+
+function serverSecretValues(server: McpServerConfig): string[] {
+  return [
+    ...Object.values(server.env ?? {}),
+    ...Object.values(server.headers ?? {}),
+  ];
+}
+
+function isPathInsideAnyRoot(realPath: string, allowedRoots: string[]): boolean {
+  const normalized = path.resolve(realPath);
+  return allowedRoots.some((root) => {
+    const r = path.resolve(root);
+    return normalized === r || normalized.startsWith(`${r}${path.sep}`);
+  });
 }
 
 const ALLOWED_MEDIA_EXTS = new Set([
@@ -162,13 +213,37 @@ async function connectMcpClient(server: McpServerConfig): Promise<Client> {
     | StreamableHTTPClientTransport;
 
   if (server.transport === 'stdio') {
-    if (!server.command || /[;&|`$\r\n]/.test(server.command)) {
+    const cmd = server.command?.trim() ?? '';
+    if (!cmd || /[;&|`$\r\n]/.test(cmd)) {
       throw new ColabAdapterError('INVALID_INPUT', '非法的 MCP stdio 启动命令');
     }
+    const baseName = path.basename(cmd).toLowerCase();
+    if (DISALLOWED_STDIO_SHELLS.has(baseName)) {
+      throw new ColabAdapterError(
+        'INVALID_INPUT',
+        `出于安全考虑，禁止将 shell 解释器（${baseName}）作为 MCP 启动命令`,
+      );
+    }
+    if (!path.isAbsolute(cmd) && cmd.split(/[\\/]/).includes('..')) {
+      throw new ColabAdapterError('INVALID_INPUT', 'MCP 相对启动命令不能包含 ..');
+    }
+    let validatedCwd: string | undefined;
+    if (server.cwd) {
+      try {
+        const cwdStat = await fs.stat(server.cwd);
+        if (!cwdStat.isDirectory()) {
+          throw new ColabAdapterError('INVALID_INPUT', 'MCP 工作目录不是有效的文件夹');
+        }
+        validatedCwd = server.cwd;
+      } catch (err) {
+        if (err instanceof ColabAdapterError) throw err;
+        throw new ColabAdapterError('INVALID_INPUT', 'MCP 工作目录不存在或无权访问');
+      }
+    }
     transport = new StdioClientTransport({
-      command: server.command,
+      command: cmd,
       args: server.args ?? [],
-      cwd: server.cwd || undefined,
+      cwd: validatedCwd,
       env: buildStdioEnv(server.env ?? {}),
       stderr: 'pipe',
     });
@@ -176,16 +251,27 @@ async function connectMcpClient(server: McpServerConfig): Promise<Client> {
     if (!server.url) {
       throw new ColabAdapterError('INVALID_INPUT', 'MCP HTTP/SSE 地址不能为空');
     }
-    const url = new URL(server.url);
-    const requestInit: RequestInit | undefined =
-      Object.keys(server.headers ?? {}).length > 0
+    const url = await assertSafeOutboundUrl(server.url, { allowLoopback: true });
+    const requestInit: RequestInit = {
+      ...(Object.keys(server.headers ?? {}).length > 0
         ? { headers: { ...server.headers } }
-        : undefined;
+        : {}),
+      redirect: 'manual',
+    };
+    const safeFetch: typeof fetch = (input, init) => {
+      const target =
+        typeof input === 'string'
+          ? input
+          : input instanceof URL
+            ? input.toString()
+            : input.url;
+      return fetchWithSafeRedirects(target, init, { allowLoopback: true });
+    };
 
     transport =
       server.transport === 'sse'
-        ? new SSEClientTransport(url, { requestInit })
-        : new StreamableHTTPClientTransport(url, { requestInit });
+        ? new SSEClientTransport(url, { requestInit, fetch: safeFetch })
+        : new StreamableHTTPClientTransport(url, { requestInit, fetch: safeFetch });
   }
 
   try {
@@ -231,8 +317,9 @@ export async function testMcpServer(
       tools,
     };
   } catch (err) {
-    const msg = redactSensitiveText(
+    const msg = redactWithExtraSecrets(
       err instanceof Error ? err.message : '连接 MCP 服务失败',
+      serverSecretValues(server),
     ).slice(0, 800);
     await updateMcpServerToolsCache(serverId, { lastError: msg }, dataDir);
     throw new ColabAdapterError('CLI_EXEC_ERROR', `MCP 连接测试失败：${msg}`);
@@ -284,9 +371,12 @@ async function downloadRemoteMedia(urlString: string): Promise<{
   kind: StudioAssetKind;
 } | null> {
   try {
-    const url = new URL(urlString);
-    if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
-    const res = await fetch(url, { signal: AbortSignal.timeout(30_000) });
+    const url = await assertSafeOutboundUrl(urlString, { allowLoopback: false });
+    const res = await fetchWithSafeRedirects(
+      url.toString(),
+      { signal: AbortSignal.timeout(30_000) },
+      { allowLoopback: false },
+    );
     if (!res.ok) return null;
     const arr = await res.arrayBuffer();
     if (arr.byteLength === 0 || arr.byteLength > MAX_VIDEO_UPLOAD_BYTES) return null;
@@ -368,7 +458,7 @@ export async function copyStudioAssetToProjectDaily(
   const suffix = randomUUID().slice(0, 6);
   const filename = `${prefix}_${stamp}_${suffix}${ext}`;
   const relPath = `05_outputs/dailies/${filename}`;
-  const absTarget = resolveSafeProjectPath(projectRoot, relPath);
+  const absTarget = await resolveSafeWritableProjectPath(projectRoot, relPath);
 
   await fs.mkdir(path.dirname(absTarget), { recursive: true });
   await fs.copyFile(found.absolutePath, absTarget);
@@ -533,11 +623,31 @@ export async function callMcpMediaTool(
         continue;
       }
       try {
-        const stat = await fs.stat(localPath);
+        // Confine stdio local media ingestion to tmpdir, configured server cwd, or active project root.
+        const allowedRoots: string[] = [];
+        for (const candidateRoot of [
+          os.tmpdir(),
+          server.cwd,
+          request.saveToProject
+            ? await resolveProjectRoot(request.saveToProject.projectId, dataDir).catch(() => undefined)
+            : undefined,
+        ]) {
+          if (!candidateRoot) continue;
+          try {
+            allowedRoots.push(await fs.realpath(candidateRoot));
+          } catch {
+            // skip missing roots
+          }
+        }
+        const realLocalPath = await fs.realpath(localPath);
+        if (!isPathInsideAnyRoot(realLocalPath, allowedRoots)) {
+          continue;
+        }
+        const stat = await fs.stat(realLocalPath);
         if (!stat.isFile() || stat.size === 0 || stat.size > MAX_VIDEO_UPLOAD_BYTES) {
           continue;
         }
-        const buf = await fs.readFile(localPath);
+        const buf = await fs.readFile(realLocalPath);
         const detected = detectMediaBuffer(buf);
         if (!detected) {
           continue;
@@ -546,7 +656,7 @@ export async function callMcpMediaTool(
           {
             jobId: fakeJobId,
             buffer: buf,
-            filename: path.basename(localPath),
+            filename: path.basename(realLocalPath),
             mimeType: detected.mimeType,
             kind: detected.kind,
           },
@@ -586,8 +696,9 @@ export async function callMcpMediaTool(
     };
   } catch (err) {
     if (err instanceof ColabAdapterError) throw err;
-    const msg = redactSensitiveText(
+    const msg = redactWithExtraSecrets(
       err instanceof Error ? err.message : '调用 MCP 工具失败',
+      serverSecretValues(server),
     ).slice(0, 800);
     throw new ColabAdapterError('CLI_EXEC_ERROR', `调用 MCP 工具失败：${msg}`);
   } finally {

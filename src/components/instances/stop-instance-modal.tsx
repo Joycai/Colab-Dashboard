@@ -68,6 +68,9 @@ export function StopInstanceModal() {
     <dialog
       ref={dialogRef}
       aria-labelledby="stop-instance-title"
+      onCancel={(e) => {
+        if (submitting) e.preventDefault();
+      }}
       onClose={() => {
         if (dialogRef.current) dialogRef.current.returnValue = '';
         if (!submitting) closeStopModal();

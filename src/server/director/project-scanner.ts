@@ -1,5 +1,4 @@
 import 'server-only';
-import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {
@@ -17,7 +16,12 @@ import {
   type ProjectStyleBible,
   type PromptAnchorSnippet,
 } from '@/lib/schemas/director';
-import { readProjectState, resolveSafeProjectPath } from './project-store';
+import { writeFileAtomic } from '@/server/fs/atomic-json-store';
+import {
+  readProjectState,
+  resolveSafeExistingProjectPath,
+  resolveSafeWritableProjectPath,
+} from './project-store';
 
 const IMAGE_EXTS = new Set(['.png', '.jpg', '.jpeg', '.webp']);
 const VIDEO_EXTS = new Set(['.mp4', '.mov', '.webm']);
@@ -518,8 +522,9 @@ async function scanStandardPrevis(
       models.sort((a, b) => a.name.localeCompare(b.name));
       renders.sort((a, b) => a.name.localeCompare(b.name));
 
-      const cameraNotesAbs = path.join(entryDir, 'camera_notes.md');
-      const cameraNotesText = await readTextSafe(cameraNotesAbs);
+      const cameraNotesRel = toPosixRel(root, path.join(entryDir, 'camera_notes.md'));
+      const cameraNotesAbs = await resolveSafeExistingProjectPath(root, cameraNotesRel).catch(() => null);
+      const cameraNotesText = cameraNotesAbs ? await readTextSafe(cameraNotesAbs) : '';
       const cameras = cameraNotesText
         ? parseCameraNotesMarkdown(cameraNotesText)
         : [];
@@ -531,9 +536,7 @@ async function scanStandardPrevis(
         displayName: reg?.displayName || id,
         models,
         renders,
-        cameraNotesRelPath: cameraNotesText
-          ? toPosixRel(root, cameraNotesAbs)
-          : null,
+        cameraNotesRelPath: cameraNotesText ? cameraNotesRel : null,
         cameras,
       });
     }
@@ -610,6 +613,10 @@ export async function scanDirectorProject(
   const persisted = await readProjectState(projectId, dataDir);
 
   if (hasStandard) {
+    const readSafeRel = async (rel: string) => {
+      const resolved = await resolveSafeExistingProjectPath(root, rel).catch(() => null);
+      return resolved ? readTextSafe(resolved) : '';
+    };
     const [
       projectBrief,
       storyScript,
@@ -617,11 +624,11 @@ export async function scanDirectorProject(
       shotListMd,
       styleBibleMd,
     ] = await Promise.all([
-      readTextSafe(path.join(root, '01_project', 'project_brief.md')),
-      readTextSafe(path.join(root, '01_project', 'story_script.md')),
-      readTextSafe(path.join(root, '01_project', 'asset_registry.md')),
-      readTextSafe(path.join(root, '01_project', 'shot_list.md')),
-      readTextSafe(path.join(root, '04_prompts', 'style_bible.md')),
+      readSafeRel('01_project/project_brief.md'),
+      readSafeRel('01_project/story_script.md'),
+      readSafeRel('01_project/asset_registry.md'),
+      readSafeRel('01_project/shot_list.md'),
+      readSafeRel('04_prompts/style_bible.md'),
     ]);
 
     const registry = parseAssetRegistry(registryMd);
@@ -760,9 +767,7 @@ export async function syncShotListMarkdown(
   shots: DirectorShotItem[],
 ): Promise<string> {
   const relPath = '01_project/shot_list.md';
-  const target = resolveSafeProjectPath(projectRoot, relPath);
-  const dir = path.dirname(target);
-  await fs.mkdir(dir, { recursive: true });
+  const target = await resolveSafeWritableProjectPath(projectRoot, relPath);
 
   const header = [
     '# Shot List — 总分镜表',
@@ -786,13 +791,6 @@ export async function syncShotListMarkdown(
         });
 
   const content = `${[...header, ...rows].join('\n')}\n`;
-  const tmpPath = path.join(dir, `.shot_list.${process.pid}.${randomUUID()}.tmp`);
-  try {
-    await fs.writeFile(tmpPath, content, { encoding: 'utf8', mode: 0o644 });
-    await fs.rename(tmpPath, target);
-  } catch (err) {
-    await fs.rm(tmpPath, { force: true }).catch(() => undefined);
-    throw err;
-  }
+  await writeFileAtomic(target, content, { mode: 0o644 });
   return relPath;
 }

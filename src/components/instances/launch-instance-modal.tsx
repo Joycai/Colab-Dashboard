@@ -298,6 +298,9 @@ export function LaunchInstanceModal() {
     <dialog
       ref={dialogRef}
       aria-labelledby="launch-instance-title"
+      onCancel={(e) => {
+        if (submitting) e.preventDefault();
+      }}
       onClose={() => {
         if (dialogRef.current) dialogRef.current.returnValue = '';
         if (!submitting) closeLaunchModal();

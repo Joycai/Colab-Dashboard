@@ -77,9 +77,10 @@ export async function startLoginSession(
       PYTHONUNBUFFERED: '1',
       NO_COLOR: '1',
       TERM: 'dumb',
-      COLUMNS: '120',
+      COLUMNS: '500',
     },
   });
+  child.stdin?.on('error', () => undefined);
 
   const session: ActiveLoginSession = {
     loginId,
@@ -116,6 +117,10 @@ export async function startLoginSession(
   child.on('error', () => {
     session.closed = true;
     session.exitCode = 1;
+    clearTimeout(session.ttlTimer);
+    if (getLoginStore().activeSession?.loginId === loginId) {
+      getLoginStore().activeSession = null;
+    }
     for (const cb of session.onCloseListeners) cb();
   });
 
@@ -225,7 +230,7 @@ export async function submitLoginCode(
   const prevStdoutLen = session.stdoutBuffer.length;
   const prevStderrLen = session.stderrBuffer.length;
 
-  session.child.stdin.write(`${code}\n`);
+  session.child.stdin.write(`${code}\n`, () => undefined);
   session.child.stdin.end();
 
   return new Promise<AuthLoginResponse>((resolve, reject) => {

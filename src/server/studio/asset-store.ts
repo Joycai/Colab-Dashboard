@@ -15,6 +15,7 @@ import {
 } from '@/lib/schemas/studio';
 import { ColabAdapterError } from '@/server/colab/errors';
 import { getServerEnv } from '@/server/config/env';
+import { enqueueFileTask, writeJsonAtomic } from '@/server/fs/atomic-json-store';
 
 export const MAX_IMAGE_UPLOAD_BYTES = 15 * 1024 * 1024; // 15 MiB
 export const MAX_VIDEO_UPLOAD_BYTES = 100 * 1024 * 1024; // 100 MiB
@@ -69,13 +70,11 @@ function getJobsFilePath(dataDir?: string): string {
   return path.join(getStudioRootDir(dataDir), 'jobs.json');
 }
 
-// Serialize concurrent writes to jobs.json within this process.
-let writeQueue: Promise<unknown> = Promise.resolve();
-
-function enqueueStoreTask<T>(task: () => Promise<T>): Promise<T> {
-  const run = writeQueue.then(task, task);
-  writeQueue = run.catch(() => undefined);
-  return run;
+function enqueueStoreTask<T>(
+  dataDir: string | undefined,
+  task: () => Promise<T>,
+): Promise<T> {
+  return enqueueFileTask(getJobsFilePath(dataDir), task);
 }
 
 function detectMediaFormat(
@@ -174,27 +173,9 @@ async function writeStoreUnsafe(
   store: StudioStoreFile,
   dataDir?: string,
 ): Promise<StudioStoreFile> {
-  const studioDir = getStudioRootDir(dataDir);
-  await fs.mkdir(studioDir, { recursive: true });
   const filePath = getJobsFilePath(dataDir);
   const validated = studioStoreFileSchema.parse(store);
-  const tmpPath = path.join(
-    studioDir,
-    `.jobs.${process.pid}.${randomUUID()}.tmp`,
-  );
-
-  try {
-    await fs.writeFile(
-      tmpPath,
-      `${JSON.stringify(validated, null, 2)}\n`,
-      { encoding: 'utf8', mode: 0o600 },
-    );
-    await fs.rename(tmpPath, filePath);
-  } catch (err) {
-    await fs.rm(tmpPath, { force: true }).catch(() => undefined);
-    throw err;
-  }
-
+  await writeJsonAtomic(filePath, validated, { mode: 0o600 });
   return validated;
 }
 
@@ -312,11 +293,16 @@ export async function saveUploadedInputAsset(
     createdAt: new Date().toISOString(),
   };
 
-  await enqueueStoreTask(async () => {
-    const store = await readStoreUnsafe(dataDir);
-    store.assets.push(record);
-    await writeStoreUnsafe(store, dataDir);
-  });
+  try {
+    await enqueueStoreTask(dataDir, async () => {
+      const store = await readStoreUnsafe(dataDir);
+      store.assets.push(record);
+      await writeStoreUnsafe(store, dataDir);
+    });
+  } catch (err) {
+    await fs.rm(absPath, { force: true }).catch(() => undefined);
+    throw err;
+  }
 
   return record;
 }
@@ -365,11 +351,16 @@ export async function saveOutputAsset(
     createdAt: new Date().toISOString(),
   };
 
-  await enqueueStoreTask(async () => {
-    const store = await readStoreUnsafe(dataDir);
-    store.assets.push(record);
-    await writeStoreUnsafe(store, dataDir);
-  });
+  try {
+    await enqueueStoreTask(dataDir, async () => {
+      const store = await readStoreUnsafe(dataDir);
+      store.assets.push(record);
+      await writeStoreUnsafe(store, dataDir);
+    });
+  } catch (err) {
+    await fs.rm(absPath, { force: true }).catch(() => undefined);
+    throw err;
+  }
 
   return record;
 }
@@ -417,7 +408,7 @@ export async function createJobRecord(
   job: StudioJobRecord,
   dataDir?: string,
 ): Promise<PublicStudioJob> {
-  return enqueueStoreTask(async () => {
+  return enqueueStoreTask(dataDir, async () => {
     const store = await readStoreUnsafe(dataDir);
     store.jobs.unshift(job);
     await writeStoreUnsafe(store, dataDir);
@@ -434,7 +425,7 @@ export async function updateJobRecord(
   if (!uuidSchema.safeParse(jobId).success) {
     return null;
   }
-  return enqueueStoreTask(async () => {
+  return enqueueStoreTask(dataDir, async () => {
     const store = await readStoreUnsafe(dataDir);
     const index = store.jobs.findIndex((item) => item.id === jobId);
     if (index === -1) {
@@ -508,7 +499,7 @@ export async function deleteJobRecord(
     dataDir,
   );
 
-  const removed = await enqueueStoreTask(async () => {
+  const removed = await enqueueStoreTask(dataDir, async () => {
     const store = await readStoreUnsafe(dataDir);
     const target = store.jobs.find((item) => item.id === jobId);
     if (!target) {

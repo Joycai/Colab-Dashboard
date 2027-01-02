@@ -94,9 +94,10 @@ export function DirectorWorkspace() {
   const [mcpModalOpen, setMcpModalOpen] = useState(false);
 
   const [videoJobs, setVideoJobs] = useState<PublicStudioJob[]>([]);
-  const autoSaveJobIdsRef = useRef<Set<string>>(new Set());
+  const autoSaveJobsRef = useRef<Map<string, { projectId: string; shotId?: string }>>(new Map());
   const archivedJobIdsRef = useRef<Set<string>>(new Set());
   const prevProjectIdRef = useRef<string | null>(null);
+  const projectLoadSeqRef = useRef(0);
 
   const applyProjectDetail = useCallback((detail: DirectorProjectDetail, isExplicitOpen = false) => {
     const isSwitchingProject =
@@ -175,19 +176,24 @@ export function DirectorWorkspace() {
   }, []);
 
   const loadProjectById = useCallback(async (projectId: string) => {
+    const seq = ++projectLoadSeqRef.current;
     setOpeningProject(true);
     try {
       const detail = await apiRequest<DirectorProjectDetail>(
         `/api/director/projects/${projectId}`,
       );
+      if (seq !== projectLoadSeqRef.current) return;
       applyProjectDetail(detail, false);
     } catch (err) {
+      if (seq !== projectLoadSeqRef.current) return;
       notify({
         type: 'error',
         message: err instanceof ApiClientError ? err.message : '加载项目失败',
       });
     } finally {
-      setOpeningProject(false);
+      if (seq === projectLoadSeqRef.current) {
+        setOpeningProject(false);
+      }
     }
   }, [applyProjectDetail, notify]);
 
@@ -255,11 +261,11 @@ export function DirectorWorkspace() {
   }, [refreshJobs, videoJobs]);
 
   useEffect(() => {
-    if (!project) return;
     for (const job of videoJobs) {
+      const target = autoSaveJobsRef.current.get(job.id);
       if (
         job.status === 'succeeded' &&
-        autoSaveJobIdsRef.current.has(job.id) &&
+        target &&
         !archivedJobIdsRef.current.has(job.id) &&
         job.outputAssets.length > 0
       ) {
@@ -267,11 +273,11 @@ export function DirectorWorkspace() {
         void (async () => {
           for (const asset of job.outputAssets) {
             try {
-              await apiRequest(`/api/director/projects/${project.summary.id}/save-daily`, {
+              await apiRequest(`/api/director/projects/${target.projectId}/save-daily`, {
                 method: 'POST',
                 body: JSON.stringify({
                   assetId: asset.id,
-                  shotId: activeShotId ?? undefined,
+                  shotId: target.shotId,
                   label: 'h3',
                 }),
               });
@@ -279,12 +285,14 @@ export function DirectorWorkspace() {
               // ignore individual copy error
             }
           }
-          await loadProjectById(project.summary.id);
+          if (prevProjectIdRef.current === target.projectId) {
+            await loadProjectById(target.projectId);
+          }
           notify({ type: 'success', message: 'H3 视频已自动归档至 05_outputs/dailies/' });
         })();
       }
     }
-  }, [activeShotId, loadProjectById, notify, project, videoJobs]);
+  }, [loadProjectById, notify, videoJobs]);
 
   const handlePickFolder = async () => {
     try {
@@ -942,7 +950,12 @@ export function DirectorWorkspace() {
             externalEngineTab={externalEngineTab}
             onOpenMcpConfig={() => setMcpModalOpen(true)}
             onH3JobSubmitted={(job, autoSave) => {
-              if (autoSave) autoSaveJobIdsRef.current.add(job.id);
+              if (autoSave && project) {
+                autoSaveJobsRef.current.set(job.id, {
+                  projectId: project.summary.id,
+                  shotId: activeShotId ?? undefined,
+                });
+              }
               setVideoJobs((prev) => [job, ...prev]);
               setCenterTab('outputs');
             }}

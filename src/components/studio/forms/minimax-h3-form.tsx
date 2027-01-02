@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ChevronDown,
@@ -167,7 +167,20 @@ export function MiniMaxH3Form({
     filename: string;
     revokeOnClose: boolean;
     targetSlot: 'ref' | 'first' | 'last';
+    replaceIndex?: number;
   } | null>(null);
+
+  const cropUrlRef = useRef<string | null>(null);
+  useEffect(() => {
+    cropUrlRef.current = cropSource?.revokeOnClose ? cropSource.url : null;
+  }, [cropSource]);
+  useEffect(() => {
+    return () => {
+      if (cropUrlRef.current) {
+        URL.revokeObjectURL(cropUrlRef.current);
+      }
+    };
+  }, []);
 
   const uploadBlobAsAsset = async (
     blob: Blob,
@@ -1186,6 +1199,28 @@ export function MiniMaxH3Form({
         onClose={closeCropper}
         onCroppedUpload={async (blob, filename) => {
           const uploaded = await uploadBlobAsAsset(blob, filename);
+          const targetSlot = cropSource?.targetSlot ?? 'ref';
+          if (targetSlot === 'first') {
+            onChange({ ...draft, firstFrameAsset: uploaded });
+            notify({ type: 'success', message: '已裁切并设为首帧图' });
+            return;
+          }
+          if (targetSlot === 'last') {
+            onChange({ ...draft, lastFrameAsset: uploaded });
+            notify({ type: 'success', message: '已裁切并设为尾帧图' });
+            return;
+          }
+          const replaceIdx = cropSource?.replaceIndex;
+          if (replaceIdx !== undefined && replaceIdx >= 0 && replaceIdx < draft.refAssets.length) {
+            const nextRefs = [...draft.refAssets];
+            nextRefs[replaceIdx] = uploaded;
+            onChange({ ...draft, refAssets: nextRefs });
+            notify({
+              type: 'success',
+              message: `已裁切并替换 <Picture ${replaceIdx + 1}>`,
+            });
+            return;
+          }
           if (draft.refAssets.length < 3) {
             onChange({
               ...draft,

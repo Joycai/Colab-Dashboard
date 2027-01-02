@@ -11,6 +11,7 @@ import { locateColabBinary, locateSshBinary } from '@/server/colab/locator';
 import { redactSensitiveText } from '@/server/colab/redactor';
 import { getServerEnv } from '@/server/config/env';
 import { readSettings } from '@/server/config/settings-store';
+import { assertLoopbackHttpUrl } from '@/server/http/url-guard';
 import {
   registerProcessCleanup,
   terminateChildProcess,
@@ -31,6 +32,7 @@ interface ManagedTunnel {
 interface TunnelGlobalStore {
   tunnels: Map<string, ManagedTunnel>;
   inFlight: Map<string, Promise<StudioTunnelStatus>>;
+  generations: Map<string, number>;
 }
 
 const globalForTunnels = globalThis as typeof globalThis & {
@@ -42,9 +44,10 @@ function getTunnelStore(): TunnelGlobalStore {
     globalForTunnels.__colabDashboardStudioTunnels = {
       tunnels: new Map(),
       inFlight: new Map(),
+      generations: new Map(),
     };
+    registerProcessCleanup('studio-tunnels', closeAllStudioTunnels);
   }
-  registerProcessCleanup('studio-tunnels', closeAllStudioTunnels);
   return globalForTunnels.__colabDashboardStudioTunnels;
 }
 
@@ -130,7 +133,8 @@ export async function probeComfyHttp(
   timeoutMs = 2_000,
 ): Promise<boolean> {
   try {
-    const resp = await fetch(`${localUrl}/system_stats`, {
+    const safeBase = assertLoopbackHttpUrl(localUrl).origin;
+    const resp = await fetch(`${safeBase}/system_stats`, {
       signal: AbortSignal.timeout(timeoutMs),
       cache: 'no-store',
     });
@@ -218,6 +222,7 @@ export async function ensureStudioTunnel(
     return pending;
   }
 
+  const startGen = store.generations.get(sessionName) ?? 0;
   const connectPromise = (async (): Promise<StudioTunnelStatus> => {
     const currentExisting = store.tunnels.get(sessionName);
     if (
@@ -273,7 +278,14 @@ export async function ensureStudioTunnel(
     const localPort = await allocateLoopbackPort();
     const localUrl = `http://127.0.0.1:${localPort}`;
 
+    if ((store.generations.get(sessionName) ?? 0) !== startGen) {
+      throw new ColabAdapterError('CLI_EXEC_ERROR', 'SSH 隧道在建立过程中已被关闭');
+    }
+
     const sshBinary = await locateSshBinary();
+    if ((store.generations.get(sessionName) ?? 0) !== startGen) {
+      throw new ColabAdapterError('CLI_EXEC_ERROR', 'SSH 隧道在建立过程中已被关闭');
+    }
     let stderrTail = '';
     const child = spawn(
       sshBinary,
@@ -398,6 +410,7 @@ export async function ensureStudioTunnel(
 
 export function closeStudioTunnel(sessionName: string): boolean {
   const store = getTunnelStore();
+  store.generations.set(sessionName, (store.generations.get(sessionName) ?? 0) + 1);
   store.inFlight.delete(sessionName);
   const entry = store.tunnels.get(sessionName);
   if (!entry) {
@@ -410,6 +423,12 @@ export function closeStudioTunnel(sessionName: string): boolean {
 
 export function closeAllStudioTunnels(): void {
   const store = getTunnelStore();
+  for (const sessionName of store.inFlight.keys()) {
+    store.generations.set(sessionName, (store.generations.get(sessionName) ?? 0) + 1);
+  }
+  for (const sessionName of store.tunnels.keys()) {
+    store.generations.set(sessionName, (store.generations.get(sessionName) ?? 0) + 1);
+  }
   store.inFlight.clear();
   for (const entry of store.tunnels.values()) {
     terminateChildProcess(entry.child);

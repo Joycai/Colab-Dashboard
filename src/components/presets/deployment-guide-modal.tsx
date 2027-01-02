@@ -238,6 +238,9 @@ export function DeploymentGuideModal() {
     <dialog
       ref={dialogRef}
       aria-labelledby="deployment-guide-title"
+      onCancel={(e) => {
+        if (saving) e.preventDefault();
+      }}
       onClose={() => {
         if (dialogRef.current) dialogRef.current.returnValue = '';
         if (!saving) closeDeploymentGuide();

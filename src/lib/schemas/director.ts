@@ -234,7 +234,65 @@ export const mcpDiscoveredToolSchema = z.object({
 });
 export type McpDiscoveredTool = z.infer<typeof mcpDiscoveredToolSchema>;
 
-export const mcpServerConfigSchema = z.object({
+export const FORBIDDEN_MCP_ENV_KEYS = new Set([
+  'PATH',
+  'LD_PRELOAD',
+  'LD_LIBRARY_PATH',
+  'DYLD_INSERT_LIBRARIES',
+  'DYLD_LIBRARY_PATH',
+  'NODE_OPTIONS',
+  'PYTHONPATH',
+  'PYTHONSTARTUP',
+  'ENV',
+  'BASH_ENV',
+]);
+
+const MCP_ENV_KEY_REGEX = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
+const MCP_HEADER_KEY_REGEX = /^[A-Za-z0-9-]{1,128}$/;
+
+function validateMcpRecordMap(
+  record: Record<string, string> | undefined,
+  kind: 'env' | 'headers',
+  ctx: z.RefinementCtx,
+): void {
+  if (!record) return;
+  const entries = Object.entries(record);
+  if (entries.length > 64) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: [kind],
+      message: `${kind === 'env' ? '环境变量' : '请求头'}数量不能超过 64 项`,
+    });
+    return;
+  }
+  for (const [rawKey, val] of entries) {
+    const key = rawKey.trim();
+    if (!key) continue;
+    if (kind === 'env') {
+      if (!MCP_ENV_KEY_REGEX.test(key)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['env'],
+          message: `非法的环境变量名：${key}`,
+        });
+      } else if (FORBIDDEN_MCP_ENV_KEYS.has(key.toUpperCase())) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['env'],
+          message: `出于安全考虑，禁止覆盖环境变量：${key}`,
+        });
+      }
+    } else if (!MCP_HEADER_KEY_REGEX.test(key) || /[\r\n]/.test(val)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['headers'],
+        message: `非法的 HTTP 请求头：${key}`,
+      });
+    }
+  }
+}
+
+const mcpServerConfigBaseSchema = z.object({
   id: z.string().uuid(),
   name: z.string().trim().min(1).max(120),
   enabled: z.boolean().default(true),
@@ -253,6 +311,28 @@ export const mcpServerConfigSchema = z.object({
   createdAt: z.string(),
   updatedAt: z.string(),
 });
+
+export const mcpServerConfigSchema = mcpServerConfigBaseSchema.superRefine(
+  (data, ctx) => {
+    validateMcpRecordMap(data.env, 'env', ctx);
+    validateMcpRecordMap(data.headers, 'headers', ctx);
+    if (data.transport === 'stdio') {
+      if (!data.command || data.command.length === 0) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['command'],
+          message: 'Stdio 模式必须填写启动命令',
+        });
+      }
+    } else if (!data.url || !/^https?:\/\/\S+$/i.test(data.url)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['url'],
+        message: 'HTTP / SSE 模式必须填写合法的 http:// 或 https:// 地址',
+      });
+    }
+  },
+);
 export type McpServerConfig = z.infer<typeof mcpServerConfigSchema>;
 
 export const maskedKeyValueSchema = z.object({
@@ -262,7 +342,7 @@ export const maskedKeyValueSchema = z.object({
 });
 export type MaskedKeyValue = z.infer<typeof maskedKeyValueSchema>;
 
-export const publicMcpServerConfigSchema = mcpServerConfigSchema
+export const publicMcpServerConfigSchema = mcpServerConfigBaseSchema
   .omit({ env: true, headers: true })
   .extend({
     envKeys: z.array(maskedKeyValueSchema),
@@ -288,6 +368,8 @@ const mcpBaseInputSchema = z.object({
 
 export const createMcpServerRequestSchema = mcpBaseInputSchema.superRefine(
   (data, ctx) => {
+    validateMcpRecordMap(data.env, 'env', ctx);
+    validateMcpRecordMap(data.headers, 'headers', ctx);
     if (data.transport === 'stdio') {
       if (!data.command || data.command.length === 0) {
         ctx.addIssue({
@@ -318,6 +400,8 @@ export type CreateMcpServerRequest = z.infer<typeof createMcpServerRequestSchema
 
 export const updateMcpServerRequestSchema = mcpBaseInputSchema.partial().superRefine(
   (data, ctx) => {
+    validateMcpRecordMap(data.env, 'env', ctx);
+    validateMcpRecordMap(data.headers, 'headers', ctx);
     if (data.command && /[;&|`$\r\n]/.test(data.command)) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,

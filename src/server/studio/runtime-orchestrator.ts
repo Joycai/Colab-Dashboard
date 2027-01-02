@@ -29,6 +29,8 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { StringDecoder } from 'node:string_decoder';
+import { SESSION_NAME_REGEX } from '@/lib/schemas/common';
 import { ColabAdapterError } from '@/server/colab/errors';
 import { locateColabBinary } from '@/server/colab/locator';
 import { redactSensitiveText } from '@/server/colab/redactor';
@@ -89,16 +91,16 @@ function getRuntimeStore(): RuntimeGlobalStore {
     globalForRuntime.__colabDashboardStudioRuntime = {
       prepares: new Map(),
     };
+    registerProcessCleanup('studio-prepares', () => {
+      const store = globalForRuntime.__colabDashboardStudioRuntime;
+      if (!store) return;
+      for (const prep of store.prepares.values()) {
+        prep.settled = true;
+        terminatePrepareState(prep);
+      }
+      store.prepares.clear();
+    });
   }
-  registerProcessCleanup('studio-prepares', () => {
-    const store = globalForRuntime.__colabDashboardStudioRuntime;
-    if (!store) return;
-    for (const prep of store.prepares.values()) {
-      prep.settled = true;
-      terminatePrepareState(prep);
-    }
-    store.prepares.clear();
-  });
   return globalForRuntime.__colabDashboardStudioRuntime;
 }
 
@@ -634,7 +636,7 @@ function terminatePrepareState(state: PrepareJobState): void {
     }
     state.killTimer = setTimeout(() => {
       state.killTimer = null;
-      if (!child.killed && child.exitCode === null) {
+      if (child.exitCode === null && child.signalCode === null) {
         try {
           child.kill('SIGKILL');
         } catch {
@@ -677,6 +679,9 @@ export async function cancelPrepareRuntime(
   sessionName: string,
   options?: { closeTunnel?: boolean },
 ): Promise<StudioRuntimeSnapshot> {
+  if (!SESSION_NAME_REGEX.test(sessionName)) {
+    throw new ColabAdapterError('INVALID_INPUT', '非法的实例会话名称');
+  }
   cancelPrepareRuntimeInternal(sessionName, options);
   return getRuntimeSnapshot(sessionName);
 }
@@ -684,6 +689,9 @@ export async function cancelPrepareRuntime(
 export async function startPrepareRuntime(
   input: StudioRuntimePrepareRequest,
 ): Promise<StudioRuntimeSnapshot> {
+  if (!SESSION_NAME_REGEX.test(input.sessionName)) {
+    throw new ColabAdapterError('INVALID_INPUT', '非法的实例会话名称');
+  }
   const envCfg = getServerEnv();
   const store = getRuntimeStore();
 
@@ -916,14 +924,34 @@ export async function startPrepareRuntime(
     }
   };
 
+  const stdoutDecoder = new StringDecoder('utf8');
+  const stderrDecoder = new StringDecoder('utf8');
+  let stdoutLineBuf = '';
+  let stderrLineBuf = '';
+
+  const flushStream = (decoded: string, isStdout: boolean, flushAll = false) => {
+    let buffer = (isStdout ? stdoutLineBuf : stderrLineBuf) + decoded;
+    const parts = buffer.split(/\r?\n/);
+    buffer = flushAll ? '' : (parts.pop() ?? '');
+    if (isStdout) {
+      stdoutLineBuf = buffer;
+    } else {
+      stderrLineBuf = buffer;
+    }
+    const complete = parts.filter(Boolean).join('\n');
+    if (complete) {
+      appendLogLines(state, complete);
+    }
+  };
+
   child.stdout?.on('data', (chunk: Buffer) => {
     if (!isCurrent()) return;
-    appendLogLines(state, chunk.toString('utf8'));
+    flushStream(stdoutDecoder.write(chunk), true);
   });
 
   child.stderr?.on('data', (chunk: Buffer) => {
     if (!isCurrent()) return;
-    appendLogLines(state, chunk.toString('utf8'));
+    flushStream(stderrDecoder.write(chunk), false);
   });
 
   child.on('error', (err) => {
@@ -938,12 +966,17 @@ export async function startPrepareRuntime(
   child.on('exit', (code) => {
     if (state.settled || !isCurrent()) return;
     state.exitSettleTimer = setTimeout(() => {
+      if (!isCurrent()) return;
+      flushStream(stdoutDecoder.end(), true, true);
+      flushStream(stderrDecoder.end(), false, true);
       finalizeClose(code);
     }, 1_500);
     state.exitSettleTimer.unref();
   });
 
   child.on('close', (code) => {
+    flushStream(stdoutDecoder.end(), true, true);
+    flushStream(stderrDecoder.end(), false, true);
     finalizeClose(code);
   });
 

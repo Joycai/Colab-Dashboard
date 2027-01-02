@@ -416,6 +416,9 @@ export function PresetsView() {
       <dialog
         ref={deleteDialogRef}
         aria-labelledby="delete-preset-title"
+        onCancel={(e) => {
+          if (deleting) e.preventDefault();
+        }}
         onClose={() => {
           if (deleteDialogRef.current) deleteDialogRef.current.returnValue = '';
           if (!deleting) setDeleteTarget(null);

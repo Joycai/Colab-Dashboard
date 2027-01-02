@@ -27,6 +27,7 @@ import {
   isUnauthenticatedOutput,
   parseHelpCommands,
   parseSessionLines,
+  parseSessionLinesWithDiagnostics,
   parseUsageOutput,
   parseVersionOutput,
   parseWhoamiOutput,
@@ -383,7 +384,15 @@ export class RealColabCliAdapter implements ColabCliAdapter {
       );
     }
 
-    const fromSessions = parseSessionLines(sessionsRes.stdout);
+    const parsedSessions = parseSessionLinesWithDiagnostics(sessionsRes.stdout);
+    if (parsedSessions.parseStatus === 'degraded') {
+      throw new ColabAdapterError(
+        'PARSE_DEGRADED',
+        '无法解析 colab sessions 输出格式，请检查本地 colab CLI 版本',
+        { details: parsedSessions.rawSummary },
+      );
+    }
+    const fromSessions = parsedSessions.instances;
     const fromStatus =
       statusRes.exitCode === 0 ? parseSessionLines(statusRes.stdout) : [];
 

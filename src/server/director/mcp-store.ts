@@ -13,6 +13,7 @@ import {
   type PublicMcpServerConfig,
   type UpdateMcpServerRequest,
 } from '@/lib/schemas/director';
+import { enqueueFileTask, writeJsonAtomic } from '@/server/fs/atomic-json-store';
 import { getDirectorDataDir } from './project-store';
 
 const mcpStoreFileSchema = z.object({
@@ -24,12 +25,11 @@ function getMcpStorePath(dataDir?: string): string {
   return path.join(getDirectorDataDir(dataDir), 'mcp-servers.json');
 }
 
-let writeQueue: Promise<unknown> = Promise.resolve();
-
-function enqueueTask<T>(task: () => Promise<T>): Promise<T> {
-  const run = writeQueue.then(task, task);
-  writeQueue = run.catch(() => undefined);
-  return run;
+function enqueueMcpTask<T>(
+  dataDir: string | undefined,
+  task: () => Promise<T>,
+): Promise<T> {
+  return enqueueFileTask(getMcpStorePath(dataDir), task);
 }
 
 function maskSecretValue(value: string): string {
@@ -101,20 +101,8 @@ async function writeStoreUnsafe(
   dataDir?: string,
 ): Promise<void> {
   const filePath = getMcpStorePath(dataDir);
-  const dir = path.dirname(filePath);
-  await fs.mkdir(dir, { recursive: true });
   const payload = mcpStoreFileSchema.parse({ schemaVersion: 1, servers });
-  const tmpPath = path.join(dir, `.mcp-servers.${process.pid}.${randomUUID()}.tmp`);
-  try {
-    await fs.writeFile(tmpPath, `${JSON.stringify(payload, null, 2)}\n`, {
-      encoding: 'utf8',
-      mode: 0o600,
-    });
-    await fs.rename(tmpPath, filePath);
-  } catch (err) {
-    await fs.rm(tmpPath, { force: true }).catch(() => undefined);
-    throw err;
-  }
+  await writeJsonAtomic(filePath, payload, { mode: 0o600 });
 }
 
 export async function listMcpServers(dataDir?: string): Promise<McpServerConfig[]> {
@@ -161,7 +149,7 @@ export async function createMcpServer(
     updatedAt: now,
   });
 
-  await enqueueTask(async () => {
+  await enqueueMcpTask(dataDir, async () => {
     const servers = await readStoreUnsafe(dataDir);
     servers.push(record);
     await writeStoreUnsafe(servers, dataDir);
@@ -175,7 +163,7 @@ export async function updateMcpServer(
   patch: UpdateMcpServerRequest,
   dataDir?: string,
 ): Promise<PublicMcpServerConfig | null> {
-  return enqueueTask(async () => {
+  return enqueueMcpTask(dataDir, async () => {
     const servers = await readStoreUnsafe(dataDir);
     const idx = servers.findIndex((s) => s.id === id);
     if (idx === -1) return null;
@@ -218,7 +206,7 @@ export async function deleteMcpServer(
   id: string,
   dataDir?: string,
 ): Promise<boolean> {
-  return enqueueTask(async () => {
+  return enqueueMcpTask(dataDir, async () => {
     const servers = await readStoreUnsafe(dataDir);
     const remaining = servers.filter((s) => s.id !== id);
     if (remaining.length === servers.length) return false;
@@ -232,7 +220,7 @@ export async function updateMcpServerToolsCache(
   update: { tools?: McpDiscoveredTool[]; lastError?: string | null },
   dataDir?: string,
 ): Promise<PublicMcpServerConfig | null> {
-  return enqueueTask(async () => {
+  return enqueueMcpTask(dataDir, async () => {
     const servers = await readStoreUnsafe(dataDir);
     const idx = servers.findIndex((s) => s.id === id);
     if (idx === -1) return null;

@@ -2,6 +2,7 @@ import 'server-only';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { GPU_MODELS, TPU_MODELS } from '@/lib/schemas/common';
 import {
   type CreatePresetInput,
   type InstancePreset,
@@ -11,6 +12,7 @@ import {
 } from '@/lib/schemas/preset';
 import { ColabAdapterError } from '@/server/colab/errors';
 import { getServerEnv } from '@/server/config/env';
+import { enqueueFileTask, writeJsonAtomic } from '@/server/fs/atomic-json-store';
 import {
   createBuiltinDeploymentPresets,
   createStarterPresets,
@@ -21,13 +23,11 @@ function getPresetsFilePath(dataDir?: string): string {
   return path.join(resolvedDir, 'presets.json');
 }
 
-// Serialize concurrent reads/seeds and writes to presets.json within this process.
-let writeQueue: Promise<unknown> = Promise.resolve();
-
-function enqueuePresetsTask<T>(task: () => Promise<T>): Promise<T> {
-  const run = writeQueue.then(task, task);
-  writeQueue = run.catch(() => undefined);
-  return run;
+function enqueuePresetsTask<T>(
+  dataDir: string | undefined,
+  task: () => Promise<T>,
+): Promise<T> {
+  return enqueueFileTask(getPresetsFilePath(dataDir), task);
 }
 
 function sortPresets(presets: InstancePreset[]): InstancePreset[] {
@@ -45,9 +45,6 @@ async function writePresetsFile(
   dismissedBuiltins?: string[],
 ): Promise<InstancePreset[]> {
   const filePath = getPresetsFilePath(dataDir);
-  const dir = path.dirname(filePath);
-  await fs.mkdir(dir, { recursive: true });
-
   const normalizedDismissed =
     dismissedBuiltins && dismissedBuiltins.length > 0
       ? Array.from(new Set(dismissedBuiltins))
@@ -59,20 +56,7 @@ async function writePresetsFile(
     ...(normalizedDismissed ? { dismissedBuiltins: normalizedDismissed } : {}),
   });
 
-  const tmpPath = path.join(
-    dir,
-    `.presets.${process.pid}.${randomUUID()}.tmp`,
-  );
-  const payload = `${JSON.stringify(validated, null, 2)}\n`;
-
-  try {
-    await fs.writeFile(tmpPath, payload, { encoding: 'utf8', mode: 0o600 });
-    await fs.rename(tmpPath, filePath);
-  } catch (err) {
-    await fs.rm(tmpPath, { force: true }).catch(() => undefined);
-    throw err;
-  }
-
+  await writeJsonAtomic(filePath, validated, { mode: 0o600 });
   return sortPresets(validated.presets);
 }
 
@@ -141,7 +125,7 @@ async function readOrSeedPresetsStateUnsafe(
 }
 
 export async function listPresets(dataDir?: string): Promise<InstancePreset[]> {
-  return enqueuePresetsTask(async () => {
+  return enqueuePresetsTask(dataDir, async () => {
     const state = await readOrSeedPresetsStateUnsafe(dataDir);
     return state.presets;
   });
@@ -159,7 +143,7 @@ export async function createPreset(
   input: CreatePresetInput,
   dataDir?: string,
 ): Promise<InstancePreset> {
-  return enqueuePresetsTask(async () => {
+  return enqueuePresetsTask(dataDir, async () => {
     const state = await readOrSeedPresetsStateUnsafe(dataDir);
     const now = new Date().toISOString();
 
@@ -192,7 +176,7 @@ export async function updatePreset(
   patch: UpdatePresetInput,
   dataDir?: string,
 ): Promise<InstancePreset | null> {
-  return enqueuePresetsTask(async () => {
+  return enqueuePresetsTask(dataDir, async () => {
     const state = await readOrSeedPresetsStateUnsafe(dataDir);
     const index = state.presets.findIndex((item) => item.id === id);
     if (index === -1) {
@@ -210,12 +194,33 @@ export async function updatePreset(
         : existing.acceleratorModel;
 
     if (nextType === 'cpu') {
+      if (nextModel && nextModel !== 'CPU' && nextModel !== 'NONE') {
+        throw new ColabAdapterError(
+          'INVALID_INPUT',
+          'CPU 模板不能指定 GPU 或 TPU 加速器型号',
+        );
+      }
       nextModel = null;
-    } else if (!nextModel) {
-      throw new ColabAdapterError(
-        'INVALID_INPUT',
-        `切换为 ${nextType.toUpperCase()} 时必须指定加速器型号`,
-      );
+    } else if (nextType === 'gpu') {
+      if (
+        !nextModel ||
+        !GPU_MODELS.includes(nextModel as (typeof GPU_MODELS)[number])
+      ) {
+        throw new ColabAdapterError(
+          'INVALID_INPUT',
+          `GPU 型号必须是 ${GPU_MODELS.join(', ')} 之一`,
+        );
+      }
+    } else {
+      if (
+        !nextModel ||
+        !TPU_MODELS.includes(nextModel as (typeof TPU_MODELS)[number])
+      ) {
+        throw new ColabAdapterError(
+          'INVALID_INPUT',
+          `TPU 型号必须是 ${TPU_MODELS.join(', ')} 之一`,
+        );
+      }
     }
 
     const nextDeployment =
@@ -272,7 +277,7 @@ export async function deletePreset(
   id: string,
   dataDir?: string,
 ): Promise<boolean> {
-  return enqueuePresetsTask(async () => {
+  return enqueuePresetsTask(dataDir, async () => {
     const state = await readOrSeedPresetsStateUnsafe(dataDir);
     const filtered = state.presets.filter((item) => item.id !== id);
     if (filtered.length === state.presets.length) {

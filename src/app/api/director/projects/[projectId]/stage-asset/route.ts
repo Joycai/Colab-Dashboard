@@ -5,8 +5,9 @@ import { buildProjectFileUrl } from '@/server/director/project-scanner';
 import {
   resolveProjectRoot,
   resolveSafeExistingProjectPath,
-  resolveSafeProjectPath,
+  resolveSafeWritableProjectPath,
 } from '@/server/director/project-store';
+import { writeFileAtomic } from '@/server/fs/atomic-json-store';
 import {
   errorJson,
   guardSameOrigin,
@@ -15,6 +16,7 @@ import {
   readJsonBody,
 } from '@/server/http/response';
 import {
+  MAX_VIDEO_UPLOAD_BYTES,
   saveUploadedInputAsset,
   toPublicAsset,
 } from '@/server/studio/asset-store';
@@ -60,6 +62,17 @@ export async function POST(
         projectRoot,
         validated.data.relPath,
       );
+      const stat = await fs.stat(absPath);
+      if (!stat.isFile()) {
+        return errorJson('INVALID_INPUT', '所选路径不是有效文件', 400);
+      }
+      if (stat.size === 0 || stat.size > MAX_VIDEO_UPLOAD_BYTES) {
+        return errorJson(
+          'INVALID_INPUT',
+          `文件大小超出允许范围（最大 ${Math.round(MAX_VIDEO_UPLOAD_BYTES / (1024 * 1024))} MB）`,
+          400,
+        );
+      }
       const buffer = await fs.readFile(absPath);
       const asset = await saveUploadedInputAsset({
         buffer,
@@ -75,6 +88,19 @@ export async function POST(
 
     const base64Part = validated.data.dataUrl.slice('data:image/png;base64,'.length);
     const buffer = Buffer.from(base64Part, 'base64');
+    const isPng =
+      buffer.length >= 8 &&
+      buffer[0] === 0x89 &&
+      buffer[1] === 0x50 &&
+      buffer[2] === 0x4e &&
+      buffer[3] === 0x47 &&
+      buffer[4] === 0x0d &&
+      buffer[5] === 0x0a &&
+      buffer[6] === 0x1a &&
+      buffer[7] === 0x0a;
+    if (!isPng) {
+      return errorJson('INVALID_INPUT', '预演截图必须是有效的 PNG 图片', 400);
+    }
     const safeFilename = validated.data.filename
       .replace(/[^a-zA-Z0-9._-]+/g, '_')
       .replace(/\.png$/i, '')
@@ -106,9 +132,8 @@ export async function POST(
         );
       }
       const relPath = `${normalizedSubdir}/${finalName}`;
-      const absOut = resolveSafeProjectPath(projectRoot, relPath);
-      await fs.mkdir(path.dirname(absOut), { recursive: true });
-      await fs.writeFile(absOut, buffer, { mode: 0o644 });
+      const absOut = await resolveSafeWritableProjectPath(projectRoot, relPath);
+      await writeFileAtomic(absOut, buffer, { mode: 0o644 });
       savedProjectRelPath = relPath;
       savedProjectUrl = buildProjectFileUrl(projectId, relPath);
     }

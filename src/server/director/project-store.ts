@@ -1,6 +1,7 @@
 import 'server-only';
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { z } from 'zod';
 import {
@@ -14,6 +15,7 @@ import {
 } from '@/lib/schemas/director';
 import { ColabAdapterError } from '@/server/colab/errors';
 import { getServerEnv } from '@/server/config/env';
+import { enqueueFileTask, writeJsonAtomic } from '@/server/fs/atomic-json-store';
 
 const projectStateFileSchema = z.object({
   schemaVersion: z.literal(1).default(1),
@@ -43,28 +45,45 @@ function getProjectStateFilePath(projectId: string, dataDir?: string): string {
   return path.join(getDirectorDataDir(dataDir), 'projects', `${projectId}.json`);
 }
 
-let writeQueue: Promise<unknown> = Promise.resolve();
-
-function enqueueTask<T>(task: () => Promise<T>): Promise<T> {
-  const run = writeQueue.then(task, task);
-  writeQueue = run.catch(() => undefined);
-  return run;
+function enqueueProjectTask<T>(
+  filePath: string,
+  task: () => Promise<T>,
+): Promise<T> {
+  return enqueueFileTask(filePath, task);
 }
 
-async function atomicWriteJson(filePath: string, data: unknown): Promise<void> {
-  const dir = path.dirname(filePath);
-  await fs.mkdir(dir, { recursive: true });
-  const tmpPath = path.join(dir, `.${path.basename(filePath)}.${process.pid}.${randomUUID()}.tmp`);
-  try {
-    await fs.writeFile(tmpPath, `${JSON.stringify(data, null, 2)}\n`, {
-      encoding: 'utf8',
-      mode: 0o600,
-    });
-    await fs.rename(tmpPath, filePath);
-  } catch (err) {
-    await fs.rm(tmpPath, { force: true }).catch(() => undefined);
-    throw err;
+const SENSITIVE_SYSTEM_EXACT_ROOTS = new Set(['/', '/var', '/private/var']);
+const SENSITIVE_SYSTEM_PREFIXES = [
+  '/etc',
+  '/private/etc',
+  '/System',
+  '/usr',
+  '/bin',
+  '/sbin',
+];
+
+function isDisallowedProjectRoot(realPath: string): boolean {
+  const normalized = path.resolve(realPath);
+  if (SENSITIVE_SYSTEM_EXACT_ROOTS.has(normalized)) {
+    return true;
   }
+  for (const prefix of SENSITIVE_SYSTEM_PREFIXES) {
+    if (normalized === prefix || normalized.startsWith(`${prefix}${path.sep}`)) {
+      return true;
+    }
+  }
+  const home = path.resolve(os.homedir());
+  if (normalized === home) {
+    return true;
+  }
+  const sensitiveHomeDirs = ['.ssh', '.aws', '.gnupg', '.config'];
+  for (const name of sensitiveHomeDirs) {
+    const blocked = path.join(home, name);
+    if (normalized === blocked || normalized.startsWith(`${blocked}${path.sep}`)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 export function computeProjectId(realRootPath: string): string {
@@ -132,6 +151,12 @@ export async function openProjectDirectory(
   if (!stat.isDirectory()) {
     throw new ColabAdapterError('INVALID_INPUT', '所选路径不是一个文件夹');
   }
+  if (isDisallowedProjectRoot(realPath)) {
+    throw new ColabAdapterError(
+      'INVALID_INPUT',
+      '出于安全考虑，不能将系统根目录、主目录或凭据目录作为视频项目打开',
+    );
+  }
 
   const projectId = computeProjectId(realPath);
   const name = path.basename(realPath) || realPath;
@@ -144,14 +169,15 @@ export async function openProjectDirectory(
     exists: true,
   };
 
-  await enqueueTask(async () => {
+  const wsPath = getWorkspaceFilePath(dataDir);
+  await enqueueProjectTask(wsPath, async () => {
     const current = await readWorkspaceState(dataDir);
     const others = current.recentProjects.filter((p) => p.id !== projectId);
     const next: DirectorWorkspaceState = {
       activeProjectId: projectId,
       recentProjects: [summary, ...others].slice(0, 20),
     };
-    await atomicWriteJson(getWorkspaceFilePath(dataDir), next);
+    await writeJsonAtomic(wsPath, next, { mode: 0o600 });
   });
 
   return summary;
@@ -199,7 +225,8 @@ export async function forgetProject(
   if (!PROJECT_ID_REGEX.test(projectId)) {
     return false;
   }
-  return enqueueTask(async () => {
+  const wsPath = getWorkspaceFilePath(dataDir);
+  return enqueueProjectTask(wsPath, async () => {
     const current = await readWorkspaceState(dataDir);
     const remaining = current.recentProjects.filter((p) => p.id !== projectId);
     if (remaining.length === current.recentProjects.length) {
@@ -212,7 +239,7 @@ export async function forgetProject(
           : current.activeProjectId,
       recentProjects: remaining,
     };
-    await atomicWriteJson(getWorkspaceFilePath(dataDir), next);
+    await writeJsonAtomic(wsPath, next, { mode: 0o600 });
     return true;
   });
 }
@@ -257,6 +284,61 @@ export async function resolveSafeExistingProjectPath(
   return realTarget;
 }
 
+/**
+ * Validates that a write target path stays strictly inside `projectRoot`
+ * even when intermediate directories are symlinks or the target is a symlink.
+ */
+export async function resolveSafeWritableProjectPath(
+  projectRoot: string,
+  relPath: string,
+): Promise<string> {
+  const rootReal = await fs.realpath(projectRoot);
+  const candidate = resolveSafeProjectPath(rootReal, relPath);
+
+  // If the target itself already exists, refuse symlinks and verify realpath.
+  try {
+    const targetStat = await fs.lstat(candidate);
+    if (targetStat.isSymbolicLink()) {
+      throw new ColabAdapterError('INVALID_INPUT', '禁止写入符号链接目标文件');
+    }
+  } catch (err) {
+    if (err instanceof ColabAdapterError) throw err;
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
+      throw err;
+    }
+  }
+
+  // Walk up to the nearest existing ancestor and verify its realpath stays inside rootReal.
+  let probe = candidate;
+  while (true) {
+    try {
+      const ancestorReal = await fs.realpath(probe);
+      if (
+        ancestorReal !== rootReal &&
+        !ancestorReal.startsWith(`${rootReal}${path.sep}`)
+      ) {
+        throw new ColabAdapterError(
+          'INVALID_INPUT',
+          '目标父目录符号链接越出项目根目录',
+        );
+      }
+      break;
+    } catch (err) {
+      if (err instanceof ColabAdapterError) throw err;
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
+        throw err;
+      }
+      const parent = path.dirname(probe);
+      if (parent === probe) {
+        throw new ColabAdapterError('INVALID_INPUT', '无法验证目标目录安全性');
+      }
+      probe = parent;
+    }
+  }
+
+  return candidate;
+}
+
 export async function readProjectState(
   projectId: string,
   dataDir?: string,
@@ -295,8 +377,9 @@ export async function writeProjectState(
     customCameras: input.customCameras,
     updatedAt: new Date().toISOString(),
   });
-  await enqueueTask(async () => {
-    await atomicWriteJson(getProjectStateFilePath(projectId, dataDir), validated);
+  const statePath = getProjectStateFilePath(projectId, dataDir);
+  await enqueueProjectTask(statePath, async () => {
+    await writeJsonAtomic(statePath, validated, { mode: 0o600 });
   });
   return validated;
 }

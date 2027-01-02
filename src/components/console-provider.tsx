@@ -187,14 +187,17 @@ export function ConsoleProvider({ children }: { children: React.ReactNode }) {
     setDeploymentGuideTarget(target);
   }, []);
 
+  const instancesSeqRef = useRef(0);
   const refreshInstances = useCallback(
     async (options?: { silent?: boolean }) => {
+      const seq = ++instancesSeqRef.current;
       if (!options?.silent) {
         setInstancesLoading(true);
       }
       setInstancesError(null);
       try {
         const list = await apiRequest<ColabInstance[]>('/api/instances');
+        if (seq !== instancesSeqRef.current) return;
         const prevProvisioning = prevProvisioningRef.current;
 
         const newlyReady: ColabInstance[] = [];

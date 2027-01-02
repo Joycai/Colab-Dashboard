@@ -11,6 +11,7 @@ import type {
 } from '@/lib/schemas/director';
 import { ColabAdapterError } from '@/server/colab/errors';
 import { redactSensitiveText } from '@/server/colab/redactor';
+import { writeFileAtomic } from '@/server/fs/atomic-json-store';
 import {
   getGlbCacheDir,
   resolveProjectRoot,
@@ -84,10 +85,22 @@ function candidateBlenderPaths(): string[] {
       '/usr/local/bin/blender',
       '/Applications/Blender.app/Contents/MacOS/Blender',
     );
+  } else if (process.platform === 'linux') {
+    list.push('/usr/bin/blender', '/usr/local/bin/blender', '/snap/bin/blender');
+  } else if (process.platform === 'win32') {
+    list.push(
+      'C:\\Program Files\\Blender Foundation\\Blender 4.3\\blender.exe',
+      'C:\\Program Files\\Blender Foundation\\Blender 4.2\\blender.exe',
+    );
   }
   list.push('blender');
   return list;
 }
+
+const EXPORT_SCRIPT_HASH = createHash('sha256')
+  .update(EXPORT_GLB_PY)
+  .digest('hex')
+  .slice(0, 8);
 
 export async function detectBlenderBinary(): Promise<BlenderStatus> {
   for (const candidate of candidateBlenderPaths()) {
@@ -177,8 +190,12 @@ export async function convertBlendToGlb(
     );
   }
 
-  const scriptPath = path.join(cacheDir, 'export_glb.py');
-  await fs.writeFile(scriptPath, EXPORT_GLB_PY, { encoding: 'utf8', mode: 0o600 });
+  const scriptPath = path.join(cacheDir, `export_glb_${EXPORT_SCRIPT_HASH}.py`);
+  try {
+    await fs.access(scriptPath);
+  } catch {
+    await writeFileAtomic(scriptPath, EXPORT_GLB_PY, { mode: 0o600 });
+  }
 
   const runId = randomUUID().slice(0, 8);
   const tmpGlbPath = path.join(cacheDir, `.${cacheKey}.${runId}.glb`);
@@ -189,6 +206,7 @@ export async function convertBlendToGlb(
       blender.path,
       [
         '--background',
+        '--disable-autoexec',
         absBlendPath,
         '--python',
         scriptPath,

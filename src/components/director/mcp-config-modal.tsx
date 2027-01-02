@@ -62,6 +62,7 @@ export function McpConfigModal({
   const [draft, setDraft] = useState(() => emptyDraft());
   const [saving, setSaving] = useState(false);
   const [testingId, setTestingId] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [testResult, setTestResult] = useState<{
     serverId: string;
     latencyMs: number;
@@ -174,7 +175,9 @@ export function McpConfigModal({
       await apiRequest(`/api/director/mcp/servers/${server.id}`, {
         method: 'DELETE',
       });
+      setConfirmDeleteId(null);
       if (draft.id === server.id) setDraft(emptyDraft());
+      if (testResult?.serverId === server.id) setTestResult(null);
       notify({ type: 'success', message: `已删除 MCP 服务「${server.name}」` });
       await onChanged();
     } catch (err) {
@@ -250,7 +253,11 @@ export function McpConfigModal({
         <div className="space-y-2.5">
           <button
             type="button"
-            onClick={() => setDraft(emptyDraft())}
+            onClick={() => {
+              setDraft(emptyDraft());
+              setTestResult(null);
+              setConfirmDeleteId(null);
+            }}
             className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-dashed border-slate-300 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-100"
           >
             <Plus className="h-3.5 w-3.5" />
@@ -311,14 +318,33 @@ export function McpConfigModal({
                         )}
                         <span>测试发现</span>
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => void handleDelete(srv)}
-                        aria-label={`删除 ${srv.name}`}
-                        className="rounded-md p-1 text-rose-600 hover:bg-rose-50"
-                      >
-                        <Trash2 className="h-3 w-3" />
-                      </button>
+                      {confirmDeleteId === srv.id ? (
+                        <div className="inline-flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => void handleDelete(srv)}
+                            className="rounded-md bg-rose-600 px-1.5 py-0.5 text-[10px] font-medium text-white hover:bg-rose-700"
+                          >
+                            确认删除
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteId(null)}
+                            className="rounded-md border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] text-slate-600 hover:bg-slate-50"
+                          >
+                            取消
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteId(srv.id)}
+                          aria-label={`删除 ${srv.name}`}
+                          className="rounded-md p-1 text-rose-600 hover:bg-rose-50"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                        </button>
+                      )}
                     </div>
                   </div>
                 </div>

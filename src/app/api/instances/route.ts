@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { GPU_MODELS, sessionNameSchema } from '@/lib/schemas/common';
 import {
   type CreateInstanceInput,
+  createInstanceInputSchema,
   createInstanceRequestSchema,
 } from '@/lib/schemas/instance';
 import { isSingleShapeModel } from '@/lib/schemas/preset';
@@ -129,6 +130,16 @@ export async function POST(request: Request) {
         highMem: payload.highMem,
       };
     }
+
+    const validatedResolved = createInstanceInputSchema.safeParse(resolvedInput);
+    if (!validatedResolved.success) {
+      return errorJson(
+        'INVALID_INPUT',
+        validatedResolved.error.issues[0]?.message ?? '实例硬件参数校验失败',
+        400,
+      );
+    }
+    resolvedInput = validatedResolved.data;
 
     if (payload.async === true) {
       const { cliMode } = getServerEnv();

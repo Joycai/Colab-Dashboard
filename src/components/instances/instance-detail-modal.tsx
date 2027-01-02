@@ -27,21 +27,27 @@ export function InstanceDetailModal({
       : instance.sessionName
     : null;
 
+  const fetchSeqRef = useRef(0);
   const fetchDetail = useCallback(async () => {
     if (!target) return;
+    const seq = ++fetchSeqRef.current;
     setLoading(true);
     setErrorMsg(null);
     try {
       const next = await apiRequest<InstanceDetail>(
         `/api/instances/${encodeURIComponent(target)}`,
       );
+      if (seq !== fetchSeqRef.current) return;
       setDetail(next);
     } catch (err) {
+      if (seq !== fetchSeqRef.current) return;
       setErrorMsg(
         err instanceof ApiClientError ? err.message : '获取实例详情失败',
       );
     } finally {
-      setLoading(false);
+      if (seq === fetchSeqRef.current) {
+        setLoading(false);
+      }
     }
   }, [target]);
 

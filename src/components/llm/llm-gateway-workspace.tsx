@@ -190,7 +190,9 @@ export function LlmGatewayWorkspace() {
     [config],
   );
 
+  const fetchSeqRef = useRef(0);
   const fetchSnapshot = useCallback(async (session: string) => {
+    const seq = ++fetchSeqRef.current;
     if (!session) {
       setSnapshot(null);
       return;
@@ -200,11 +202,14 @@ export function LlmGatewayWorkspace() {
       const data = await apiRequest<LlmRuntimeSnapshot>(
         `/api/llm/runtime?sessionName=${encodeURIComponent(session)}`,
       );
+      if (seq !== fetchSeqRef.current) return;
       setSnapshot(data);
     } catch {
       // ignore transient errors
     } finally {
-      setLoadingSnapshot(false);
+      if (seq === fetchSeqRef.current) {
+        setLoadingSnapshot(false);
+      }
     }
   }, []);
 
@@ -222,6 +227,7 @@ export function LlmGatewayWorkspace() {
       return;
     }
     const timer = setInterval(() => {
+      if (document.hidden) return;
       void fetchSnapshot(selectedSession);
     }, 2_000);
     return () => clearInterval(timer);

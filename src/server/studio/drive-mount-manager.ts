@@ -32,8 +32,18 @@ interface ActiveDriveMountSession {
 }
 
 interface DriveMountGlobalStore {
-  activeSession: ActiveDriveMountSession | null;
+  activeSessions: Map<string, ActiveDriveMountSession>;
   mountedSessions: Set<string>;
+}
+
+const MAX_TAIL_BUFFER_CHARS = 16_384;
+
+function appendTailBuffer(current: string, chunkText: string): string {
+  const combined = current + chunkText;
+  if (combined.length <= MAX_TAIL_BUFFER_CHARS) {
+    return combined;
+  }
+  return combined.slice(-MAX_TAIL_BUFFER_CHARS);
 }
 
 const globalForDriveMount = globalThis as typeof globalThis & {
@@ -43,29 +53,41 @@ const globalForDriveMount = globalThis as typeof globalThis & {
 function getDriveMountStore(): DriveMountGlobalStore {
   if (!globalForDriveMount.__colabDashboardDriveMountState) {
     globalForDriveMount.__colabDashboardDriveMountState = {
-      activeSession: null,
+      activeSessions: new Map(),
       mountedSessions: new Set(),
     };
+    registerProcessCleanup('studio-drive-mount', () => {
+      cleanupAllActiveMounts();
+    });
   }
-  registerProcessCleanup('studio-drive-mount', () => {
-    cleanupActiveMount();
-  });
   return globalForDriveMount.__colabDashboardDriveMountState;
+}
+
+function cleanupAllActiveMounts(): void {
+  const store = getDriveMountStore();
+  for (const session of store.activeSessions.values()) {
+    clearTimeout(session.ttlTimer);
+    terminateChildProcess(session.child);
+  }
+  store.activeSessions.clear();
 }
 
 function cleanupActiveMount(expectedId?: string): boolean {
   const store = getDriveMountStore();
-  const active = store.activeSession;
-  if (!active) {
-    return false;
+  if (!expectedId) {
+    const hadAny = store.activeSessions.size > 0;
+    cleanupAllActiveMounts();
+    return hadAny;
   }
-  if (expectedId && active.mountId !== expectedId) {
-    return false;
+  for (const [sessName, active] of store.activeSessions.entries()) {
+    if (active.mountId === expectedId) {
+      clearTimeout(active.ttlTimer);
+      terminateChildProcess(active.child);
+      store.activeSessions.delete(sessName);
+      return true;
+    }
   }
-  clearTimeout(active.ttlTimer);
-  terminateChildProcess(active.child);
-  store.activeSession = null;
-  return true;
+  return false;
 }
 
 export function markSessionDriveMounted(
@@ -88,8 +110,9 @@ export function isSessionDriveMounted(sessionName?: string | null): boolean | nu
 export function cleanupDriveMountForSession(sessionName: string): void {
   const store = getDriveMountStore();
   store.mountedSessions.delete(sessionName);
-  if (store.activeSession?.sessionName === sessionName) {
-    cleanupActiveMount(store.activeSession.mountId);
+  const existing = store.activeSessions.get(sessionName);
+  if (existing) {
+    cleanupActiveMount(existing.mountId);
   }
 }
 
@@ -110,7 +133,10 @@ export async function startDriveMount(
     };
   }
 
-  cleanupActiveMount();
+  const existingForSession = getDriveMountStore().activeSessions.get(sessionName);
+  if (existingForSession) {
+    cleanupActiveMount(existingForSession.mountId);
+  }
 
   const settings = await readSettings();
   const located = await locateColabBinary({
@@ -137,10 +163,11 @@ export async function startDriveMount(
         PYTHONUNBUFFERED: '1',
         NO_COLOR: '1',
         TERM: 'dumb',
-        COLUMNS: '120',
+        COLUMNS: '500',
       },
     },
   );
+  child.stdin?.on('error', () => undefined);
 
   const session: ActiveDriveMountSession = {
     mountId,
@@ -158,34 +185,42 @@ export async function startDriveMount(
   };
   session.ttlTimer.unref();
 
-  getDriveMountStore().activeSession = session;
+  getDriveMountStore().activeSessions.set(sessionName, session);
 
   child.stdout?.on('data', (chunk: Buffer) => {
-    if (session.stdoutBuffer.length < 16_384) {
-      session.stdoutBuffer += chunk.toString('utf8');
-    }
+    session.stdoutBuffer = appendTailBuffer(
+      session.stdoutBuffer,
+      chunk.toString('utf8'),
+    );
     for (const cb of session.onDataListeners) cb();
   });
 
   child.stderr?.on('data', (chunk: Buffer) => {
-    if (session.stderrBuffer.length < 16_384) {
-      session.stderrBuffer += chunk.toString('utf8');
-    }
+    session.stderrBuffer = appendTailBuffer(
+      session.stderrBuffer,
+      chunk.toString('utf8'),
+    );
     for (const cb of session.onDataListeners) cb();
   });
 
   child.on('error', () => {
+    if (session.closed) return;
     session.closed = true;
     session.exitCode = 1;
+    clearTimeout(session.ttlTimer);
+    if (getDriveMountStore().activeSessions.get(sessionName)?.mountId === mountId) {
+      getDriveMountStore().activeSessions.delete(sessionName);
+    }
     for (const cb of session.onCloseListeners) cb();
   });
 
   child.on('close', (code) => {
+    if (session.closed) return;
     session.closed = true;
     session.exitCode = code;
     clearTimeout(session.ttlTimer);
-    if (getDriveMountStore().activeSession?.mountId === mountId) {
-      getDriveMountStore().activeSession = null;
+    if (getDriveMountStore().activeSessions.get(sessionName)?.mountId === mountId) {
+      getDriveMountStore().activeSessions.delete(sessionName);
     }
     for (const cb of session.onCloseListeners) cb();
   });
@@ -275,9 +310,15 @@ export async function confirmDriveMount(
   mountId: string,
 ): Promise<StudioDriveMountResponse> {
   const store = getDriveMountStore();
-  const session = store.activeSession;
+  let session: ActiveDriveMountSession | undefined;
+  for (const candidate of store.activeSessions.values()) {
+    if (candidate.mountId === mountId) {
+      session = candidate;
+      break;
+    }
+  }
 
-  if (!session || session.mountId !== mountId || session.closed) {
+  if (!session || session.closed) {
     throw new ColabAdapterError(
       'INVALID_INPUT',
       'Drive 挂载会话不存在或已过期，请重新点击「挂载 Google Drive」。',
@@ -292,7 +333,7 @@ export async function confirmDriveMount(
     );
   }
 
-  session.child.stdin.write('\n');
+  session.child.stdin.write('\n', () => undefined);
   session.child.stdin.end();
 
   return new Promise<StudioDriveMountResponse>((resolve, reject) => {

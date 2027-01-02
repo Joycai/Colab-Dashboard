@@ -1,8 +1,8 @@
 import 'server-only';
-import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
+import { enqueueFileTask, writeJsonAtomic } from '@/server/fs/atomic-json-store';
 import { getServerEnv } from './env';
 
 export const settingsFileSchema = z.object({
@@ -20,15 +20,6 @@ const DEFAULT_SETTINGS: DashboardSettings = {
 function getSettingsFilePath(dataDir?: string): string {
   const resolvedDir = dataDir ?? getServerEnv().dataDir;
   return path.join(resolvedDir, 'settings.json');
-}
-
-// Serialize concurrent writes to settings.json within this process.
-let writeQueue: Promise<unknown> = Promise.resolve();
-
-function enqueueSettingsTask<T>(task: () => Promise<T>): Promise<T> {
-  const run = writeQueue.then(task, task);
-  writeQueue = run.catch(() => undefined);
-  return run;
 }
 
 export async function readSettings(dataDir?: string): Promise<DashboardSettings> {
@@ -54,11 +45,8 @@ export async function writeSettings(
   next: Partial<Pick<DashboardSettings, 'customCliPath'>>,
   dataDir?: string,
 ): Promise<DashboardSettings> {
-  return enqueueSettingsTask(async () => {
-    const filePath = getSettingsFilePath(dataDir);
-    const dir = path.dirname(filePath);
-    await fs.mkdir(dir, { recursive: true });
-
+  const filePath = getSettingsFilePath(dataDir);
+  return enqueueFileTask(filePath, async () => {
     const current = await readSettings(dataDir);
     const merged = settingsFileSchema.parse({
       schemaVersion: 1,
@@ -68,20 +56,7 @@ export async function writeSettings(
           : current.customCliPath,
     });
 
-    const tmpPath = path.join(
-      dir,
-      `.settings.${process.pid}.${randomUUID()}.tmp`,
-    );
-    const payload = `${JSON.stringify(merged, null, 2)}\n`;
-
-    try {
-      await fs.writeFile(tmpPath, payload, { encoding: 'utf8', mode: 0o600 });
-      await fs.rename(tmpPath, filePath);
-    } catch (err) {
-      await fs.rm(tmpPath, { force: true }).catch(() => undefined);
-      throw err;
-    }
-
+    await writeJsonAtomic(filePath, merged, { mode: 0o600 });
     return merged;
   });
 }

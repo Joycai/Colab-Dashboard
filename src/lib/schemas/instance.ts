@@ -93,12 +93,7 @@ export const createInstanceInputSchema = z
     }
   });
 
-export type CreateInstanceInput = {
-  sessionName?: string;
-  acceleratorType: 'cpu' | 'gpu' | 'tpu';
-  acceleratorModel?: string | null;
-  highMem: boolean;
-};
+export type CreateInstanceInput = z.infer<typeof createInstanceInputSchema>;
 
 export const createInstanceFromPresetSchema = z.object({
   presetId: z.string().trim().min(1, '模板 ID 不能为空').max(64),

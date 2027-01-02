@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ChevronDown,
@@ -143,6 +143,18 @@ export function CharacterStudioForm({
     revokeOnClose: boolean;
     replaceIndex?: number;
   } | null>(null);
+
+  const cropUrlRef = useRef<string | null>(null);
+  useEffect(() => {
+    cropUrlRef.current = cropSource?.revokeOnClose ? cropSource.url : null;
+  }, [cropSource]);
+  useEffect(() => {
+    return () => {
+      if (cropUrlRef.current) {
+        URL.revokeObjectURL(cropUrlRef.current);
+      }
+    };
+  }, []);
 
   const activeTaskMeta =
     TASK_TABS.find((item) => item.id === draft.task) ?? TASK_TABS[0];
