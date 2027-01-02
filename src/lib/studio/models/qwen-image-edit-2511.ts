@@ -8,6 +8,10 @@ import type {
   QwenImageEdit2511GenerateParams,
   StudioLoraSelection,
 } from '@/lib/schemas/studio';
+import {
+  chainModelOnlyLoras,
+  resolveWorkflowSeed,
+} from '@/lib/studio/models/workflow-builder';
 
 export interface QwenEdit2511ResolutionPreset {
   id: string;
@@ -277,7 +281,7 @@ export function buildQwenImageEdit2511ComfyWorkflow(
     throw new Error('Qwen-Image-Edit-2511 工作流至少需要 1 张已上传输入图');
   }
 
-  const seed = params.seed ?? Math.floor(Math.random() * 2_000_000_000);
+  const seed = resolveWorkflowSeed(params.seed);
   const enabledLoras = (params.loras ?? []).filter(
     (item) => item.enabled && item.strength > 0,
   );
@@ -296,19 +300,11 @@ export function buildQwenImageEdit2511ComfyWorkflow(
     },
   };
 
-  let modelOutNode = '1';
-  enabledLoras.forEach((lora, idx) => {
-    const loraNodeId = String(20 + idx);
-    nodes[loraNodeId] = {
-      class_type: 'LoraLoaderModelOnly',
-      inputs: {
-        model: [modelOutNode, 0],
-        lora_name: lora.name,
-        strength_model: lora.strength,
-      },
-    };
-    modelOutNode = loraNodeId;
-  });
+  const [modelOutNode] = chainModelOnlyLoras(
+    nodes,
+    ['1', 0],
+    enabledLoras.map((lora) => ({ loraName: lora.name, strength: lora.strength })),
+  );
 
   nodes['2'] = {
     class_type: 'ModelSamplingAuraFlow',

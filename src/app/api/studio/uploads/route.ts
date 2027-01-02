@@ -18,6 +18,10 @@ export async function POST(request: Request) {
   if (originError) return originError;
 
   try {
+    const declaredLength = Number(request.headers.get('content-length') ?? '');
+    if (Number.isFinite(declaredLength) && declaredLength > MAX_VIDEO_UPLOAD_BYTES + 1024 * 1024) {
+      return errorJson('INVALID_INPUT', '上传文件大小不能超过 100 MB', 413);
+    }
     const formData = await request.formData();
     const rawFile = formData.get('file');
     if (!rawFile || !(rawFile instanceof Blob)) {

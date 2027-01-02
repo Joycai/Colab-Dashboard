@@ -180,9 +180,9 @@ export function AuthModals() {
         className="m-auto w-full max-w-lg rounded-2xl border border-slate-200 bg-white p-0 text-slate-900 shadow-2xl"
       >
         <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4">
-          <h1 id="oauth-login-title" className="text-base font-semibold">
+          <h2 id="oauth-login-title" className="text-base font-semibold">
             Google Colab OAuth 登录授权
-          </h1>
+          </h2>
           <button
             type="button"
             onClick={() => void handleCancelLogin()}
@@ -328,9 +328,9 @@ export function AuthModals() {
         className="m-auto w-full max-w-md rounded-2xl border border-slate-200 bg-white p-0 text-slate-900 shadow-2xl"
       >
         <div className="p-6">
-          <h1 id="logout-confirm-title" className="text-base font-semibold">
+          <h2 id="logout-confirm-title" className="text-base font-semibold">
             确认退出 Google Colab 登录？
-          </h1>
+          </h2>
           <p className="mt-2 text-xs leading-relaxed text-slate-600">
             此操作将调用{' '}
             <code className="rounded bg-slate-100 px-1 py-0.5 font-mono text-slate-800">

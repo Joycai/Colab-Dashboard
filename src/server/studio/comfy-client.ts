@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import type { StudioAssetKind } from '@/lib/schemas/studio';
 import { ColabAdapterError } from '@/server/colab/errors';
 import { redactSensitiveText } from '@/server/colab/redactor';
+import { assertLoopbackHttpUrl } from '@/server/http/url-guard';
 
 export interface ComfyOutputFileRef {
   filename: string;
@@ -11,21 +12,8 @@ export interface ComfyOutputFileRef {
   kind: StudioAssetKind;
 }
 
-function assertLocalhostComfyUrl(baseUrl: string): void {
-  const parsed = new URL(baseUrl);
-  if (
-    parsed.protocol !== 'http:' ||
-    (parsed.hostname !== '127.0.0.1' && parsed.hostname !== 'localhost')
-  ) {
-    throw new ColabAdapterError(
-      'INVALID_INPUT',
-      'ComfyUI 客户端仅允许访问本机回环隧道地址',
-    );
-  }
-}
-
 export async function getSystemStats(baseUrl: string): Promise<unknown> {
-  assertLocalhostComfyUrl(baseUrl);
+  assertLoopbackHttpUrl(baseUrl);
   const resp = await fetch(`${baseUrl}/system_stats`, {
     signal: AbortSignal.timeout(4_000),
     cache: 'no-store',
@@ -43,7 +31,7 @@ export async function getObjectInfo(
   baseUrl: string,
   nodeClass?: string,
 ): Promise<Record<string, unknown>> {
-  assertLocalhostComfyUrl(baseUrl);
+  assertLoopbackHttpUrl(baseUrl);
   const endpoint = nodeClass
     ? `${baseUrl}/object_info/${encodeURIComponent(nodeClass)}`
     : `${baseUrl}/object_info`;
@@ -79,7 +67,7 @@ export async function uploadMediaToComfy(
   baseUrl: string,
   input: { buffer: Buffer; filename: string; mimeType: string },
 ): Promise<string> {
-  assertLocalhostComfyUrl(baseUrl);
+  assertLoopbackHttpUrl(baseUrl);
   const form = new FormData();
   const blob = new Blob([new Uint8Array(input.buffer)], {
     type: input.mimeType,
@@ -126,7 +114,7 @@ export async function queueComfyPrompt(
   workflow: Record<string, unknown>,
   clientId = randomUUID(),
 ): Promise<{ promptId: string }> {
-  assertLocalhostComfyUrl(baseUrl);
+  assertLoopbackHttpUrl(baseUrl);
   const resp = await fetch(`${baseUrl}/prompt`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -171,13 +159,16 @@ export async function getComfyQueue(baseUrl: string): Promise<{
   pendingCount: number;
   runningPromptIds: string[];
 }> {
-  assertLocalhostComfyUrl(baseUrl);
+  assertLoopbackHttpUrl(baseUrl);
   const resp = await fetch(`${baseUrl}/queue`, {
     signal: AbortSignal.timeout(5_000),
     cache: 'no-store',
   });
   if (!resp.ok) {
-    return { runningCount: 0, pendingCount: 0, runningPromptIds: [] };
+    throw new ColabAdapterError(
+      'CLI_EXEC_ERROR',
+      `查询 ComfyUI 队列状态失败（HTTP ${resp.status}）`,
+    );
   }
   const data = (await resp.json()) as {
     queue_running?: unknown[][];
@@ -209,7 +200,7 @@ export async function getComfyHistory(
   baseUrl: string,
   promptId: string,
 ): Promise<ComfyHistoryEntry | null> {
-  assertLocalhostComfyUrl(baseUrl);
+  assertLoopbackHttpUrl(baseUrl);
   const resp = await fetch(
     `${baseUrl}/history/${encodeURIComponent(promptId)}`,
     {
@@ -217,8 +208,14 @@ export async function getComfyHistory(
       cache: 'no-store',
     },
   );
-  if (!resp.ok) {
+  if (resp.status === 404) {
     return null;
+  }
+  if (!resp.ok) {
+    throw new ColabAdapterError(
+      'CLI_EXEC_ERROR',
+      `查询 ComfyUI 任务历史失败（HTTP ${resp.status}）`,
+    );
   }
   const data = (await resp.json()) as Record<string, ComfyHistoryEntry>;
   return data[promptId] ?? null;
@@ -278,16 +275,22 @@ const MAX_COMFY_OUTPUT_BYTES = 250 * 1024 * 1024; // 250 MiB
 export async function downloadComfyOutputFile(
   baseUrl: string,
   ref: { filename: string; subfolder: string; type: string },
+  signal?: AbortSignal,
 ): Promise<Buffer> {
-  assertLocalhostComfyUrl(baseUrl);
+  assertLoopbackHttpUrl(baseUrl);
   const params = new URLSearchParams({
     filename: ref.filename,
     subfolder: ref.subfolder,
     type: ref.type,
   });
 
+  const timeoutSignal = AbortSignal.timeout(60_000);
+  const combinedSignal = signal
+    ? AbortSignal.any([signal, timeoutSignal])
+    : timeoutSignal;
+
   const resp = await fetch(`${baseUrl}/view?${params.toString()}`, {
-    signal: AbortSignal.timeout(60_000),
+    signal: combinedSignal,
     cache: 'no-store',
   });
 
@@ -342,7 +345,7 @@ export async function downloadComfyOutputFile(
 }
 
 export async function interruptComfyExecution(baseUrl: string): Promise<void> {
-  assertLocalhostComfyUrl(baseUrl);
+  assertLoopbackHttpUrl(baseUrl);
   await fetch(`${baseUrl}/interrupt`, {
     method: 'POST',
     signal: AbortSignal.timeout(5_000),

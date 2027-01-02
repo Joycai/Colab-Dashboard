@@ -132,6 +132,7 @@ export function DriveMountModal({
   return (
     <dialog
       ref={dialogRef}
+      aria-labelledby="drive-mount-modal-title"
       onCancel={(e) => {
         e.preventDefault();
         void handleClose();
@@ -141,7 +142,7 @@ export function DriveMountModal({
       <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
         <div className="flex items-center gap-2">
           <HardDrive className="h-4.5 w-4.5 text-slate-700" />
-          <h3 className="text-sm font-semibold">挂载 Google Drive 到实例</h3>
+          <h2 id="drive-mount-modal-title" className="text-sm font-semibold">挂载 Google Drive 到实例</h2>
         </div>
         <button
           type="button"

@@ -1,4 +1,14 @@
-import { type GpuModel, SESSION_NAME_REGEX } from '@/lib/schemas/common';
+import { type GpuModel } from '@/lib/schemas/common';
+import {
+  buildColabNewCommand,
+  buildComfyAccessStep,
+  sanitizeDeploymentSessionName,
+} from '@/lib/deployments/shared/cli-steps';
+import {
+  buildComfyLaunchPythonBlock,
+  buildComfyNotebookFromScript,
+  buildComfyPythonPrelude,
+} from '@/lib/deployments/shared/comfy-runtime';
 import {
   DEFAULT_QWEN_IMAGE_EDIT_2511_DEPLOYMENT,
   type DriveCacheMode,
@@ -420,6 +430,7 @@ Qwen-Image-Edit-2511 + 社区换人/换装/一致性 LoRA 套件部署脚本（�
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -438,85 +449,7 @@ LAUNCH_FLAGS = ${JSON.stringify(launchFlags)}
 WEIGHT_MANIFEST = json.loads(${JSON.stringify(filesJson)})
 
 
-def run(cmd, check=True, env=None):
-    print(f"[RUN] {' '.join(cmd)}", flush=True)
-    proc = subprocess.Popen(
-        cmd,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        text=True,
-        bufsize=1,
-        env=env,
-    )
-    if proc.stdout is not None:
-        for line in proc.stdout:
-            print(line, end="", flush=True)
-    returncode = proc.wait()
-    if check and returncode != 0:
-        raise subprocess.CalledProcessError(returncode, cmd)
-    return returncode
-
-
-def stop_existing_process(pgrep_args, label):
-    run(["pkill"] + pgrep_args, check=False)
-    for _ in range(20):
-        res = subprocess.run(["pgrep"] + pgrep_args, capture_output=True)
-        if res.returncode != 0:
-            return
-        time.sleep(0.5)
-    print(f"[WARN] 旧 {label} 进程未在 10s 内退出，发送 SIGKILL", flush=True)
-    run(["pkill", "-9"] + pgrep_args, check=False)
-    time.sleep(1)
-
-
-def check_gpu():
-    print("==> 1/5 检查 GPU 与磁盘状态", flush=True)
-    run(["nvidia-smi"], check=False)
-    try:
-        import torch  # type: ignore
-
-        if not torch.cuda.is_available():
-            print(
-                "[ERROR] 未检测到可用的 CUDA GPU（torch.cuda.is_available() == False），请确认当前实例为 GPU 运行时且安装了 CUDA 版 PyTorch。",
-                file=sys.stderr,
-                flush=True,
-            )
-            sys.exit(1)
-        print(
-            f"[OK] PyTorch CUDA 可用: {torch.cuda.get_device_name(0)} (torch {torch.__version__}, CUDA {torch.version.cuda})",
-            flush=True,
-        )
-    except ImportError:
-        print("[WARN] 尚未安装 PyTorch，将在 ComfyUI 依赖安装阶段补齐。", flush=True)
-    total, used, free = shutil.disk_usage("/content")
-    print(
-        f"[DISK] /content total={total // (1024**3)}GB free={free // (1024**3)}GB",
-        flush=True,
-    )
-
-
-def ensure_drive_mounted():
-    print("==> 2/5 检查 Google Drive 挂载状态", flush=True)
-    mydrive = Path("/content/drive/MyDrive")
-    if mydrive.exists():
-        print(f"[OK] Google Drive 已挂载: {mydrive}", flush=True)
-        return
-    try:
-        from google.colab import drive  # type: ignore
-
-        drive.mount("/content/drive")
-    except Exception as exc:
-        print(
-            "[ERROR] 未检测到 /content/drive/MyDrive。"
-            "请先在本地终端执行: colab drivemount -s <你的会话名> /content/drive",
-            file=sys.stderr,
-        )
-        print(f"[DETAIL] {exc}", file=sys.stderr)
-        sys.exit(1)
-
-    if not mydrive.exists():
-        print("[ERROR] /content/drive/MyDrive 仍不可用，已中止。", file=sys.stderr)
-        sys.exit(1)
+${buildComfyPythonPrelude()}
 
 
 def install_comfyui():
@@ -556,7 +489,6 @@ def download_entry(hf_hub_download, HfApi, entry, raw_stage_dir: Path, target_fi
             repo_id=entry["repo_id"],
             filename=entry["hf_path"],
             local_dir=str(raw_stage_dir),
-            local_dir_use_symlinks=False,
         )
     except Exception as first_exc:
         pattern = entry.get("fallback_pattern")
@@ -573,7 +505,6 @@ def download_entry(hf_hub_download, HfApi, entry, raw_stage_dir: Path, target_fi
             repo_id=entry["repo_id"],
             filename=chosen,
             local_dir=str(raw_stage_dir),
-            local_dir_use_symlinks=False,
         )
     dl_path = Path(dl)
     if dl_path.resolve() != target_file.resolve():
@@ -615,7 +546,7 @@ def sync_weights_with_drive():
         run(["rsync", "-ah", "--info=progress2", f"{DRIVE_MODEL_DIR}/", f"{ACTIVE_MODEL_DIR}/"])
 
     yaml_content = f"""colab_drive_qwen_edit_2511:
-  base_path: {ACTIVE_MODEL_DIR}
+  base_path: {json.dumps(ACTIVE_MODEL_DIR)}
   diffusion_models: diffusion_models
   text_encoders: text_encoders
   vae: vae
@@ -625,51 +556,10 @@ def sync_weights_with_drive():
     print("[OK] 已写入 /content/extra_model_paths.yaml", flush=True)
 
 
-def launch_comfyui():
-    print("==> 5/5 启动 ComfyUI 服务", flush=True)
-    # 严格禁止全局 SageAttention 启动参数，防止干扰注意力调度
-    stop_existing_process(["-f", "ComfyUI/main.py"], "ComfyUI")
-
-    cmd_str = " ".join([sys.executable, f"{COMFY_DIR}/main.py"] + LAUNCH_FLAGS)
-    script_text = f"""#!/usr/bin/env bash
-set -euo pipefail
-cd {COMFY_DIR}
-exec {cmd_str}
-"""
-    starter_path = Path("/content/start_comfyui_qwen_edit_2511.sh")
-    starter_path.write_text(script_text, encoding="utf-8")
-    starter_path.chmod(0o755)
-
-    log_file = open("/content/comfyui.log", "w", encoding="utf-8")
-    subprocess.Popen(
-        [str(starter_path)],
-        stdout=log_file,
-        stderr=subprocess.STDOUT,
-        start_new_session=True,
-    )
-    time.sleep(3)
-    print("[READY] ComfyUI 已在后台启动，日志路径: /content/comfyui.log", flush=True)
-
-    if EXPOSURE_MODE == "cloudflared":
-        run(
-            [
-                "bash",
-                "-c",
-                "command -v cloudflared >/dev/null || (curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o /usr/local/bin/cloudflared && chmod +x /usr/local/bin/cloudflared)",
-            ],
-            check=False,
-        )
-        cf_log = open("/content/cloudflared.log", "w", encoding="utf-8")
-        subprocess.Popen(
-            ["cloudflared", "tunnel", "--url", "http://127.0.0.1:8188"],
-            stdout=cf_log,
-            stderr=subprocess.STDOUT,
-            start_new_session=True,
-        )
-        time.sleep(4)
-        print("[TUNNEL] Cloudflared 隧道已启动，请查看 /content/cloudflared.log", flush=True)
-    else:
-        print("[ACCESS] 请通过 SSH 隧道转发 http://127.0.0.1:8188 或直接使用 /studio?modality=character", flush=True)
+${buildComfyLaunchPythonBlock({
+  starterFilename: 'start_comfyui_qwen_edit_2511.sh',
+  accessHint: '[ACCESS] 请通过 SSH 隧道转发 http://127.0.0.1:8188 或直接使用 /studio?modality=character',
+})}
 
 
 if __name__ == "__main__":
@@ -686,139 +576,15 @@ export function generateQwenEdit2511Notebook(
   config: QwenImageEdit2511DeploymentConfig = DEFAULT_QWEN_IMAGE_EDIT_2511_DEPLOYMENT,
 ): string {
   const profile = getQwenEdit2511GpuProfile(gpuModel);
-  const files = resolveQwenEdit2511Files(profile.gpuModel, config);
-  const activeModelBaseDir =
-    config.driveCacheMode === 'nvme-sync'
-      ? '/content/cache/qwen-image-edit-2511'
-      : config.driveModelDir;
-  const launchFlags = [
-    '--listen',
-    '127.0.0.1',
-    '--port',
-    '8188',
-    ...(profile.launchVramFlag ? [profile.launchVramFlag] : []),
-    '--extra-model-paths-config',
-    '/content/extra_model_paths.yaml',
-  ];
-
-  const manifestJson = JSON.stringify(
-    files.map((item) => ({
-      repo_id: item.repoId,
-      hf_path: item.hfPath,
-      comfy_subdir: item.comfySubdir,
-      filename: item.filename,
-      role: item.role,
-      fallback_pattern: item.fallbackPattern ?? null,
-    })),
-    null,
-    2,
-  );
-
-  const cell1 = [
-    `# Cell 1: Mount Drive & GPU Check (${profile.gpuModel} · ${profile.vramLabel})\n`,
-    'import os, shutil\n',
-    'from google.colab import drive\n\n',
-    '!nvidia-smi\n',
-    'if not os.path.exists("/content/drive/MyDrive"):\n',
-    '    drive.mount("/content/drive")\n',
-    `DRIVE_MODEL_DIR = ${JSON.stringify(config.driveModelDir)}\n`,
-    'print("Drive ready:", DRIVE_MODEL_DIR)\n',
-  ];
-
-  const cell2 = [
-    '# Cell 2: Install Latest ComfyUI (with TextEncodeQwenImageEditPlus)\n',
-    'import os\n\n',
-    'if not os.path.exists("/content/ComfyUI"):\n',
-    '    !git clone --depth 1 https://github.com/comfyanonymous/ComfyUI.git /content/ComfyUI\n',
-    'else:\n',
-    '    !git -C /content/ComfyUI pull --ff-only\n',
-    '!pip install -q -U huggingface_hub safetensors accelerate' +
-      (config.enableHfTransfer ? ' hf_transfer' : '') +
-      '\n',
-    '!pip install -q -r /content/ComfyUI/requirements.txt\n',
-    ...(config.attentionMode === 'scoped-sage'
-      ? ['# 严禁全局 --use-sage-attention\n', '!pip install -q triton sageattention\n']
-      : []),
-  ];
-
-  const cell3 = [
-    '# Cell 3: Download Qwen-Image-Edit-2511 + Community Swap/Consistency LoRAs\n',
-    'import json, os, re, shutil, subprocess\n',
-    'from pathlib import Path\n',
-    `if ${config.enableHfTransfer ? 'True' : 'False'}:\n`,
-    '    os.environ["HF_HUB_ENABLE_HF_TRANSFER"] = "1"\n',
-    '    os.environ["HF_XET_HIGH_PERFORMANCE"] = "1"\n',
-    'from huggingface_hub import HfApi, hf_hub_download\n\n',
-    `DRIVE_MODEL_DIR = ${JSON.stringify(config.driveModelDir)}\n`,
-    `ACTIVE_MODEL_DIR = ${JSON.stringify(activeModelBaseDir)}\n`,
-    `DRIVE_CACHE_MODE = ${JSON.stringify(config.driveCacheMode)}\n\n`,
-    `MANIFEST = json.loads(${JSON.stringify(manifestJson)})\n`,
-    'stage = Path(DRIVE_MODEL_DIR) / "_hf_stage"\n',
-    'stage.mkdir(parents=True, exist_ok=True)\n',
-    'for entry in MANIFEST:\n',
-    '    target_file = Path(DRIVE_MODEL_DIR) / entry["comfy_subdir"] / entry["filename"]\n',
-    '    target_file.parent.mkdir(parents=True, exist_ok=True)\n',
-    '    if target_file.exists() and target_file.stat().st_size > 1_048_576:\n',
-    '        print("[SKIP cached]", target_file)\n',
-    '        continue\n',
-    '    try:\n',
-    '        dl = hf_hub_download(repo_id=entry["repo_id"], filename=entry["hf_path"], local_dir=str(stage), local_dir_use_symlinks=False)\n',
-    '    except Exception as exc:\n',
-    '        pat = entry.get("fallback_pattern")\n',
-    '        if not pat:\n',
-    '            raise exc\n',
-    '        hits = [f for f in HfApi().list_repo_files(entry["repo_id"]) if re.search(pat, f, re.IGNORECASE)]\n',
-    '        if not hits:\n',
-    '            raise exc\n',
-    '        dl = hf_hub_download(repo_id=entry["repo_id"], filename=hits[0], local_dir=str(stage), local_dir_use_symlinks=False)\n',
-    '    shutil.move(dl, str(target_file))\n',
-    'shutil.rmtree(stage, ignore_errors=True)\n',
-    'if DRIVE_CACHE_MODE == "nvme-sync":\n',
-    '    Path(ACTIVE_MODEL_DIR).mkdir(parents=True, exist_ok=True)\n',
-    '    subprocess.run(["rsync", "-ah", "--info=progress2", f"{DRIVE_MODEL_DIR}/", f"{ACTIVE_MODEL_DIR}/"], check=True)\n',
-    'Path("/content/extra_model_paths.yaml").write_text(\n',
-    '    f"colab_drive_qwen_edit_2511:\\n  base_path: {ACTIVE_MODEL_DIR}\\n  diffusion_models: diffusion_models\\n  text_encoders: text_encoders\\n  vae: vae\\n  loras: loras\\n",\n',
-    '    encoding="utf-8",\n',
-    ')\n',
-    '!cat /content/extra_model_paths.yaml\n',
-  ];
-
-  const cell4 = [
-    '# Cell 4: Launch ComfyUI (without global SageAttention CLI flag)\n',
-    'import subprocess, sys, time\n\n',
-    `LAUNCH_FLAGS = ${JSON.stringify(launchFlags)}\n`,
-    'log_f = open("/content/comfyui.log", "w", encoding="utf-8")\n',
-    'subprocess.Popen([sys.executable, "/content/ComfyUI/main.py"] + LAUNCH_FLAGS, cwd="/content/ComfyUI", stdout=log_f, stderr=subprocess.STDOUT, start_new_session=True)\n',
-    'time.sleep(3)\n',
-    '!tail -n 20 /content/comfyui.log\n',
-  ];
-
-  const notebook = {
-    nbformat: 4,
-    nbformat_minor: 5,
-    metadata: {
-      colab: {
-        provenance: [],
-        gpuType: profile.gpuModel,
-      },
-      kernelspec: {
-        display_name: 'Python 3',
-        name: 'python3',
-      },
-      language_info: {
-        name: 'python',
-      },
-    },
-    cells: [cell1, cell2, cell3, cell4].map((source) => ({
-      cell_type: 'code',
-      execution_count: null,
-      metadata: {},
-      outputs: [],
-      source,
-    })),
-  };
-
-  return `${JSON.stringify(notebook, null, 2)}\n`;
+  const scriptSource = generateQwenEdit2511PythonScript(profile.gpuModel, config);
+  return buildComfyNotebookFromScript({
+    gpuModel: profile.gpuModel,
+    vramLabel: profile.vramLabel,
+    title: 'Qwen-Image-Edit-2511',
+    scriptFilename: 'deploy-qwen-image-edit-2511.py',
+    scriptSource,
+    exposureMode: config.exposureMode,
+  });
 }
 
 export interface QwenEdit2511CliStep {
@@ -828,57 +594,28 @@ export interface QwenEdit2511CliStep {
   note: string;
 }
 
-function sanitizeSessionName(sessionName?: string): string {
-  const trimmed = sessionName?.trim() ?? '';
-  if (SESSION_NAME_REGEX.test(trimmed)) {
-    return trimmed;
-  }
-  return 'qwen-edit-01';
-}
-
 export function generateQwenEdit2511CliSteps(opts: {
   sessionName?: string;
   gpuModel?: string | null;
   highMem?: boolean;
   config?: QwenImageEdit2511DeploymentConfig;
 }): QwenEdit2511CliStep[] {
-  const safeSession = sanitizeSessionName(opts.sessionName);
+  const safeSession = sanitizeDeploymentSessionName(opts.sessionName, 'qwen-edit-01');
   const profile = getQwenEdit2511GpuProfile(opts.gpuModel);
   const config = opts.config ?? DEFAULT_QWEN_IMAGE_EDIT_2511_DEPLOYMENT;
   const effectiveHighMem = profile.supportsHighMem
     ? (opts.highMem ?? profile.recommendedHighMem)
     : false;
 
-  const newCmd = [
-    'colab',
-    'new',
-    '-s',
-    safeSession,
-    '--gpu',
-    profile.gpuModel,
-    ...(effectiveHighMem ? ['--high-mem'] : []),
-  ].join(' ');
-
-  const accessStep: QwenEdit2511CliStep =
-    config.exposureMode === 'cloudflared'
-      ? {
-          step: 4,
-          title: '查看 Cloudflared 访问链接',
-          command: `colab ssh -s ${safeSession} -- "grep -oE 'https://[a-zA-Z0-9.-]+\\.trycloudflare\\.com' /content/cloudflared.log | tail -n 1"`,
-          note: '复制输出中的 trycloudflare.com URL 到浏览器即可打开 ComfyUI',
-        }
-      : {
-          step: 4,
-          title: '建立 SSH 隧道（或直接前往 /studio?modality=character）',
-          command: `ssh -N -L 8188:127.0.0.1:8188 -o "ProxyCommand=colab ssh --proxy-mode -s ${safeSession}" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null root@colab`,
-          note: '或直接在控制台「换人 / 换装 / 一致性」工作台内点击「直连已有 ComfyUI」操作',
-        };
-
   return [
     {
       step: 1,
       title: `申请 ${profile.gpuModel} 实例（若已从 WebUI 启动可跳过）`,
-      command: newCmd,
+      command: buildColabNewCommand({
+        sessionName: safeSession,
+        gpuModel: profile.gpuModel,
+        highMem: effectiveHighMem,
+      }),
       note: `${profile.vramLabel} · ${profile.ditPrecision}${effectiveHighMem ? ' · High-RAM' : ''}`,
     },
     {
@@ -893,6 +630,11 @@ export function generateQwenEdit2511CliSteps(opts: {
       command: `colab exec -s ${safeSession} -f deploy-qwen-image-edit-2511.py --timeout 0`,
       note: '需先将下方「Python 脚本」保存为 deploy-qwen-image-edit-2511.py；--timeout 0 防止模型拉取中断',
     },
-    accessStep,
+    buildComfyAccessStep({
+      sessionName: safeSession,
+      exposureMode: config.exposureMode,
+      sshTitle: '建立 SSH 隧道（或直接前往 /studio?modality=character）',
+      sshNote: '或直接在控制台「换人 / 换装 / 一致性」工作台内点击「直连已有 ComfyUI」操作',
+    }),
   ];
 }

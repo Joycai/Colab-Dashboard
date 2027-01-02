@@ -109,7 +109,7 @@ describe('LLM API gateway routes (mock mode)', () => {
         }),
       }),
     );
-    expect(prepRes.status).toBe(200);
+    expect(prepRes.status).toBe(202);
     const prepBody = await prepRes.json();
     expect(prepBody.data.apiKeyRequired).toBe(true);
     expect(prepBody.data.apiKey).toMatch(/^sk-colab-/);

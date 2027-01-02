@@ -15,7 +15,8 @@
 
 ## 2. 认证与敏感信息保护
 
-1. **禁止本地重存凭据**：Google / Colab 的 OAuth Token、Refresh Token、Cookie 由官方 `colab` CLI 自行托管。`colab-dashboard` 的本地存储目录（`COLAB_DASHBOARD_DATA_DIR`）仅允许存储实例预设模板与非敏感界面配置，严禁写入任何 Token 或认证凭据。
+1. **禁止本地重存 Google/Colab 凭据**：Google / Colab 的 OAuth Token、Refresh Token、Cookie 由官方 `colab` CLI 自行托管。`colab-dashboard` 的本地存储目录（`COLAB_DASHBOARD_DATA_DIR`）不得写入任何 Google/Colab OAuth Token 或 Cookie。
+   - **受控例外（Director 用户配置）**：视频导演工作台允许用户在本地 `.local-data/director/` 中显式保存自备的 MCP 服务 `env`/`headers` 以及外部 LLM API Key，必须通过 `atomic-json-store` 以文件权限 `0o600` 原子写入，并在返回浏览器前经脱敏遮蔽（`maskSecretValue`）。
 2. **输出脱敏**：在将 CLI stdout、stderr 或错误堆栈记录到服务端日志或返回给浏览器客户端之前，必须经过统一的脱敏过滤器（redactor），遮蔽 `Bearer ...`、OAuth token、Cookie、Authorization header 及本地敏感凭据路径片段。
 3. **禁止在 `.codex/` 或仓库中提交机密**：`.env`、`.env.local` 与 `.local-data/` 必须保持在 `.gitignore` 中，仓库内仅提交 `.env.example`。
 

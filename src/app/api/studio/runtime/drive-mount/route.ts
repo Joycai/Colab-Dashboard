@@ -10,7 +10,7 @@ import {
   cancelDriveMount,
   confirmDriveMount,
   startDriveMount,
-} from '@/server/studio/drive-mount-manager';
+} from '@/server/runtime/drive-mount-manager';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';

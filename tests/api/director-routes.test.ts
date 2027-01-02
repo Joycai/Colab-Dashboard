@@ -242,4 +242,23 @@ describe('director API routes', () => {
     expect(getBody.data.hasApiKey).toBe(true);
     expect(getBody.data.maskedApiKey).not.toContain('123456');
   });
+
+  it('returns NOT_FOUND error code for missing project files', async () => {
+    const openRes = await openProjectPost(
+      sameOriginReq('http://127.0.0.1:3000/api/director/projects', {
+        method: 'POST',
+        body: JSON.stringify({ rootPath: projectRoot }),
+      }),
+    );
+    const openBody = (await openRes.json()) as { data: { summary: { id: string } } };
+    const missingRes = await getProjectFile(
+      new Request(
+        `http://127.0.0.1:3000/api/director/projects/${openBody.data.summary.id}/file?rel=02_references/characters/c1/refs/missing.png`,
+      ),
+      { params: Promise.resolve({ projectId: openBody.data.summary.id }) },
+    );
+    expect(missingRes.status).toBe(404);
+    const missingBody = (await missingRes.json()) as { error: { code: string } };
+    expect(missingBody.error.code).toBe('NOT_FOUND');
+  });
 });

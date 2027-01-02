@@ -20,7 +20,7 @@ export function redactSensitiveText(input: string): string {
 
   // Authorization / Cookie / X-Goog-Colab-Token / API key headers (including quoted Python/JSON dict keys)
   text = text.replace(
-    /(['"]?)\b(Authorization|Cookie|Set-Cookie|X-Goog-Colab-Token|X-Api-Key|Api-Key)\b\1\s*:\s*[^\r\n]+/gi,
+    /(['"]?)\b(Authorization|Proxy-Authorization|Cookie|Set-Cookie|X-Goog-Colab-Token|X-Api-Key|X-Auth-Token|Api-Key)\b\1\s*:\s*[^\r\n]+/gi,
     '$1$2$1: [REDACTED]',
   );
 
@@ -46,9 +46,9 @@ export function redactSensitiveText(input: string): string {
   );
 
   // Query parameters or key=value pairs carrying secrets or auth codes
-  // Keep benign phrases like `exit code=1` unredacted.
+  // Keep benign phrases like `exit code=1` unredacted and preserve specific [REDACTED_*] markers.
   text = text.replace(
-    /\b(access_token|refresh_token|id_token|client_secret|oauth_token|auth_code|oauth_code|api_key|secret_key|token)=([^&\s"']+)/gi,
+    /\b(access_token|refresh_token|id_token|client_secret|oauth_token|auth_code|oauth_code|api_key|secret_key|hf_token|password|secret|accessToken|refreshToken|apiKey|clientSecret|token)=(?!\[REDACTED)([^&\s"']+)/gi,
     '$1=[REDACTED]',
   );
   text = text.replace(
@@ -56,10 +56,10 @@ export function redactSensitiveText(input: string): string {
     '$1$2=[REDACTED]',
   );
 
-  // JSON secret fields (avoid generic "code" which is used for error codes)
+  // JSON or Python-dict secret fields (avoid generic "code" which is used for error codes)
   text = text.replace(
-    /"(access_token|refresh_token|id_token|client_secret|oauth_token|token|auth_code|api_key|X-Goog-Colab-Token)"\s*:\s*"[^"]*"/gi,
-    '"$1": "[REDACTED]"',
+    /(['"])(access_token|refresh_token|id_token|client_secret|oauth_token|token|auth_code|api_key|hf_token|password|secret|accessToken|refreshToken|apiKey|clientSecret|X-Goog-Colab-Token)\1\s*:\s*(['"])(?:\\.|(?!\3).)*\3/gi,
+    '$1$2$1: $3[REDACTED]$3',
   );
 
   // Local credential file paths

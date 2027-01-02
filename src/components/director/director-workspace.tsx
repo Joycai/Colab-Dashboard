@@ -98,6 +98,7 @@ export function DirectorWorkspace() {
   const archivedJobIdsRef = useRef<Set<string>>(new Set());
   const prevProjectIdRef = useRef<string | null>(null);
   const projectLoadSeqRef = useRef(0);
+  const modelLoadSeqRef = useRef(0);
 
   const applyProjectDetail = useCallback((detail: DirectorProjectDetail, isExplicitOpen = false) => {
     const isSwitchingProject =
@@ -200,26 +201,32 @@ export function DirectorWorkspace() {
   const openProjectByPath = useCallback(
     async (rootPath: string) => {
       if (!rootPath.trim()) return;
+      const seq = ++projectLoadSeqRef.current;
       setOpeningProject(true);
       try {
         const detail = await apiRequest<DirectorProjectDetail>('/api/director/projects', {
           method: 'POST',
           body: JSON.stringify({ rootPath: rootPath.trim() }),
         });
+        if (seq !== projectLoadSeqRef.current) return;
         applyProjectDetail(detail, true);
         const ws = await apiRequest<DirectorWorkspaceState>('/api/director/projects');
+        if (seq !== projectLoadSeqRef.current) return;
         setWorkspace(ws);
         notify({
           type: 'success',
           message: `已打开项目「${detail.summary.name}」（角色 ${detail.stats.characterCount} / 场景 ${detail.stats.sceneCount} / 模型 ${detail.stats.modelCount}）`,
         });
       } catch (err) {
+        if (seq !== projectLoadSeqRef.current) return;
         notify({
           type: 'error',
           message: err instanceof ApiClientError ? err.message : '打开项目目录失败',
         });
       } finally {
-        setOpeningProject(false);
+        if (seq === projectLoadSeqRef.current) {
+          setOpeningProject(false);
+        }
       }
     },
     [applyProjectDetail, notify],
@@ -271,6 +278,8 @@ export function DirectorWorkspace() {
       ) {
         archivedJobIdsRef.current.add(job.id);
         void (async () => {
+          let savedCount = 0;
+          let failedCount = 0;
           for (const asset of job.outputAssets) {
             try {
               await apiRequest(`/api/director/projects/${target.projectId}/save-daily`, {
@@ -281,14 +290,28 @@ export function DirectorWorkspace() {
                   label: 'h3',
                 }),
               });
+              savedCount += 1;
             } catch {
-              // ignore individual copy error
+              failedCount += 1;
             }
           }
-          if (prevProjectIdRef.current === target.projectId) {
+          if (savedCount > 0 && prevProjectIdRef.current === target.projectId) {
             await loadProjectById(target.projectId);
           }
-          notify({ type: 'success', message: 'H3 视频已自动归档至 05_outputs/dailies/' });
+          if (failedCount === 0 && savedCount > 0) {
+            notify({ type: 'success', message: 'H3 视频已自动归档至 05_outputs/dailies/' });
+          } else if (savedCount > 0) {
+            notify({
+              type: 'error',
+              message: `H3 视频部分归档成功（成功 ${savedCount}，失败 ${failedCount}）`,
+            });
+          } else if (failedCount > 0) {
+            archivedJobIdsRef.current.delete(job.id);
+            notify({
+              type: 'error',
+              message: 'H3 视频自动归档失败，请检查项目目录或稍后手动归档',
+            });
+          }
         })();
       }
     }
@@ -327,9 +350,11 @@ export function DirectorWorkspace() {
 
   const handleLoadModel = async (model: ProjectPrevisModel, entryId: string) => {
     if (!project) return;
+    const seq = ++modelLoadSeqRef.current;
     setCenterTab('3d');
     setActiveEntryId(entryId);
     if (model.format !== 'blend') {
+      setConvertingModelRelPath(null);
       setActiveModel({
         name: model.name,
         url: model.url,
@@ -350,6 +375,7 @@ export function DirectorWorkspace() {
           body: JSON.stringify({ relPath: model.relPath }),
         },
       );
+      if (seq !== modelLoadSeqRef.current) return;
       setActiveModel({
         name: `${model.name} (GLB)`,
         url: res.glbUrl,
@@ -365,12 +391,15 @@ export function DirectorWorkspace() {
           : `Blender 已将 ${model.name} 转换为 GLB 并载入视口`,
       });
     } catch (err) {
+      if (seq !== modelLoadSeqRef.current) return;
       notify({
         type: 'error',
         message: err instanceof ApiClientError ? err.message : '转换 .blend 文件失败',
       });
     } finally {
-      setConvertingModelRelPath(null);
+      if (seq === modelLoadSeqRef.current) {
+        setConvertingModelRelPath(null);
+      }
     }
   };
 

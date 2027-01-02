@@ -677,10 +677,16 @@ export function Previs3DStage({
       const dataUrl = outCanvas.toDataURL('image/png');
       await onSnapshot(dataUrl, target);
     } finally {
-      if (grid) grid.visible = prevGridVis;
-      if (transform) transform.getHelper().visible = prevGizmoVis;
-      renderer.render(scene, camera);
-      setCapturing(false);
+      if (
+        rendererRef.current === renderer &&
+        sceneRef.current === scene &&
+        cameraRef.current === camera
+      ) {
+        if (grid) grid.visible = prevGridVis;
+        if (transform) transform.getHelper().visible = prevGizmoVis;
+        renderer.render(scene, camera);
+        setCapturing(false);
+      }
     }
   };
 

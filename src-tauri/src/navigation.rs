@@ -47,9 +47,13 @@ pub fn open_url_in_system_browser(app: &tauri::AppHandle, url: &Url) {
 
     let app = app.clone();
     let url_str = url.as_str().to_string();
+    let mut sanitized_url = url.clone();
+    sanitized_url.set_query(None);
+    sanitized_url.set_fragment(None);
+    let log_url = sanitized_url.as_str().to_string();
     thread::spawn(move || {
         if let Err(err) = app.opener().open_url(&url_str, None::<&str>) {
-            eprintln!("[desktop] opener::open_url failed for {url_str}: {err}");
+            eprintln!("[desktop] opener::open_url failed for {log_url}: {err}");
             #[cfg(target_os = "macos")]
             {
                 match Command::new("/usr/bin/open")
@@ -62,12 +66,12 @@ pub fn open_url_in_system_browser(app: &tauri::AppHandle, url: &Url) {
                     Ok(status) if status.success() => {}
                     Ok(status) => {
                         eprintln!(
-                            "[desktop] /usr/bin/open fallback exited with {status} for {url_str}"
+                            "[desktop] /usr/bin/open fallback exited with {status} for {log_url}"
                         );
                     }
                     Err(fallback_err) => {
                         eprintln!(
-                            "[desktop] /usr/bin/open fallback failed for {url_str}: {fallback_err}"
+                            "[desktop] /usr/bin/open fallback failed for {log_url}: {fallback_err}"
                         );
                     }
                 }

@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
@@ -22,6 +23,7 @@ import { redactSensitiveText, redactWithExtraSecrets } from '@/server/colab/reda
 import { assertSafeOutboundUrl, fetchWithSafeRedirects } from '@/server/http/url-guard';
 import {
   getAssetWithAbsolutePath,
+  MAX_IMAGE_UPLOAD_BYTES,
   MAX_VIDEO_UPLOAD_BYTES,
   saveOutputAsset,
   toPublicAsset,
@@ -485,18 +487,24 @@ export async function callMcpMediaTool(
       const typed = item as Record<string, unknown>;
 
       if (typed.type === 'image' && typeof typed.data === 'string') {
-        const mime =
-          typeof typed.mimeType === 'string' && typed.mimeType.startsWith('image/')
-            ? typed.mimeType
-            : 'image/png';
-        const ext = mime.includes('jpeg') ? 'jpg' : mime.includes('webp') ? 'webp' : 'png';
+        const estimatedBytes = Math.ceil((typed.data.length * 3) / 4);
+        if (estimatedBytes > MAX_IMAGE_UPLOAD_BYTES * 1.1) {
+          throw new ColabAdapterError('INVALID_INPUT', 'MCP 返回的内联图片超出大小限制');
+        }
         const buffer = Buffer.from(typed.data, 'base64');
+        if (buffer.length === 0 || buffer.length > MAX_IMAGE_UPLOAD_BYTES) {
+          throw new ColabAdapterError('INVALID_INPUT', 'MCP 返回的内联图片大小无效或超出限制');
+        }
+        const detected = detectMediaFormat(buffer);
+        if (!detected || detected.kind !== 'image') {
+          throw new ColabAdapterError('INVALID_INPUT', 'MCP 返回的内联图片格式不受支持');
+        }
         const saved = await saveOutputAsset(
           {
             jobId: fakeJobId,
             buffer,
-            filename: `mcp_${randomUUID().slice(0, 8)}.${ext}`,
-            mimeType: mime,
+            filename: `mcp_${randomUUID().slice(0, 8)}${detected.ext}`,
+            mimeType: detected.mimeType,
             kind: 'image',
           },
           dataDir,
@@ -508,17 +516,28 @@ export async function callMcpMediaTool(
       if (typed.type === 'resource' && typed.resource && typeof typed.resource === 'object') {
         const resObj = typed.resource as Record<string, unknown>;
         if (typeof resObj.blob === 'string') {
-          const mime =
-            typeof resObj.mimeType === 'string' ? resObj.mimeType : 'image/png';
-          const kind: StudioAssetKind = mime.startsWith('video/') ? 'video' : 'image';
-          const ext = kind === 'video' ? 'mp4' : mime.includes('jpeg') ? 'jpg' : 'png';
+          const estimatedBytes = Math.ceil((resObj.blob.length * 3) / 4);
+          if (estimatedBytes > MAX_VIDEO_UPLOAD_BYTES * 1.1) {
+            throw new ColabAdapterError('INVALID_INPUT', 'MCP 返回的内联媒体资源超出大小限制');
+          }
+          const buffer = Buffer.from(resObj.blob, 'base64');
+          if (buffer.length === 0 || buffer.length > MAX_VIDEO_UPLOAD_BYTES) {
+            throw new ColabAdapterError('INVALID_INPUT', 'MCP 返回的内联媒体资源大小无效或超出限制');
+          }
+          const detected = detectMediaFormat(buffer);
+          if (!detected) {
+            throw new ColabAdapterError('INVALID_INPUT', 'MCP 返回的内联媒体资源格式不受支持');
+          }
+          if (detected.kind === 'image' && buffer.length > MAX_IMAGE_UPLOAD_BYTES) {
+            throw new ColabAdapterError('INVALID_INPUT', 'MCP 返回的内联图片超出大小限制');
+          }
           const saved = await saveOutputAsset(
             {
               jobId: fakeJobId,
-              buffer: Buffer.from(resObj.blob, 'base64'),
-              filename: `mcp_res_${randomUUID().slice(0, 8)}.${ext}`,
-              mimeType: mime,
-              kind,
+              buffer,
+              filename: `mcp_res_${randomUUID().slice(0, 8)}${detected.ext}`,
+              mimeType: detected.mimeType,
+              kind: detected.kind,
             },
             dataDir,
           );
@@ -575,7 +594,14 @@ export async function callMcpMediaTool(
         continue;
       }
 
-      const localPath = ref.startsWith('file://') ? new URL(ref).pathname : ref;
+      let localPath = ref;
+      if (ref.startsWith('file://')) {
+        try {
+          localPath = fileURLToPath(ref);
+        } catch {
+          continue;
+        }
+      }
       const ext = path.extname(localPath).toLowerCase();
       if (!ALLOWED_MEDIA_EXTS.has(ext)) {
         continue;

@@ -16,6 +16,7 @@ import {
   Upload,
 } from 'lucide-react';
 import { ApiClientError, apiRequest } from '@/lib/api-client';
+import { useCopyFeedback } from '@/lib/hooks/use-copy-feedback';
 import {
   SECRET_KEEP_SENTINEL,
   type DirectorContinuationOption,
@@ -117,7 +118,7 @@ export function FlowRelayPanel({
   const [directionHint, setDirectionHint] = useState('');
   const [generating, setGenerating] = useState(false);
   const [result, setResult] = useState<DirectorContinuationResponse | null>(null);
-  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const { copiedKey: copiedId, copyText: copyWithFeedback } = useCopyFeedback(1_600);
   const [revealing, setRevealing] = useState(false);
 
   const selectedVideo = useMemo(
@@ -381,12 +382,10 @@ export function FlowRelayPanel({
   };
 
   const copyText = async (key: string, text: string) => {
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopiedId(key);
-      setTimeout(() => setCopiedId((cur) => (cur === key ? null : cur)), 1600);
+    const ok = await copyWithFeedback(key, text);
+    if (ok) {
       notify({ type: 'success', message: '已复制到剪贴板' });
-    } catch {
+    } else {
       notify({ type: 'error', message: '复制失败，请手动选中复制' });
     }
   };

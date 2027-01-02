@@ -164,7 +164,7 @@ export function parseUsageOutput(
       activeAssignments !== null && Number.isFinite(activeAssignments)
         ? activeAssignments
         : null,
-    planLabel: planMatch?.[1]?.trim() ?? null,
+    planLabel: planMatch?.[1] ? redactSensitiveText(planMatch[1].trim()) : null,
     parseStatus,
     rawSummary: redactedSummary,
     checkedAt,
@@ -245,7 +245,7 @@ export function parseSessionLinesWithDiagnostics(
     const lastExecMatch = line.match(/^\s+Last Execution:\s*(.+)$/i);
     if (lastExecMatch?.[1] && instances.length > 0) {
       const prev = instances[instances.length - 1];
-      prev.lastExecution = lastExecMatch[1].trim();
+      prev.lastExecution = redactSensitiveText(lastExecMatch[1].trim());
       prev.rawDetails = `${prev.rawDetails ?? ''}\n${redactSensitiveText(line)}`.trim();
       continue;
     }

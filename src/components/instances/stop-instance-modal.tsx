@@ -83,9 +83,9 @@ export function StopInstanceModal() {
             <AlertTriangle className="h-5 w-5" />
           </div>
           <div className="min-w-0 flex-1">
-            <h1 id="stop-instance-title" className="text-base font-semibold">
+            <h2 id="stop-instance-title" className="text-base font-semibold">
               确认销毁并停止运行实例？
-            </h1>
+            </h2>
             {stopModalInstance && (
               <div className="mt-2.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs">
                 <div className="flex flex-wrap items-center justify-between gap-2">

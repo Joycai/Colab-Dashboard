@@ -18,6 +18,7 @@ import {
 import { useConsole } from '@/components/console-provider';
 import { ApiClientError, apiRequest } from '@/lib/api-client';
 import { triggerTextDownload } from '@/lib/download';
+import { useCopyFeedback } from '@/lib/hooks/use-copy-feedback';
 import {
   MINIMAX_H3_COMMUNITY_REFS,
   MINIMAX_H3_GPU_PROFILES,
@@ -62,7 +63,7 @@ export function DeploymentGuideModal() {
   const [outputTab, setOutputTab] = useState<OutputTab>('cli');
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const { copiedKey, copyText } = useCopyFeedback(1_600);
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -86,7 +87,6 @@ export function DeploymentGuideModal() {
       );
       setOutputTab('cli');
       setErrorMsg(null);
-      setCopiedKey(null);
       dialog.showModal();
     } else if (!deploymentGuideTarget && dialog.open) {
       dialog.close();
@@ -158,9 +158,7 @@ export function DeploymentGuideModal() {
   };
 
   const handleCopy = async (key: string, text: string) => {
-    await navigator.clipboard.writeText(text).catch(() => undefined);
-    setCopiedKey(key);
-    setTimeout(() => setCopiedKey(null), 1600);
+    await copyText(key, text);
   };
 
   const handleSavePreset = async () => {
@@ -254,12 +252,12 @@ export function DeploymentGuideModal() {
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
               <Sparkles className="h-4.5 w-4.5 shrink-0 text-slate-800" />
-              <h1
+              <h2
                 id="deployment-guide-title"
                 className="text-base font-semibold text-slate-900"
               >
                 MiniMax-H3 多显卡部署与加速工作台
-              </h1>
+              </h2>
               <span className="rounded-md bg-slate-100 px-2 py-0.5 font-mono text-[11px] font-medium text-slate-700">
                 ComfyUI · Comfy-Org/MiniMax-H3
               </span>

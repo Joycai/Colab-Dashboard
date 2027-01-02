@@ -842,7 +842,14 @@ async function executeRealStudioJob(
 
     const savedOutputs: StudioAssetRecord[] = [];
     for (const ref of outputRefs) {
-      const buf = await downloadComfyOutputFile(baseUrl, ref);
+      if (handle.controller.signal.aborted) {
+        throw new Error('ABORTED');
+      }
+      const buf = await downloadComfyOutputFile(
+        baseUrl,
+        ref,
+        handle.controller.signal,
+      );
       const lower = ref.filename.toLowerCase();
       const mimeType =
         ref.kind === 'video'
@@ -898,7 +905,10 @@ async function executeRealStudioJob(
       dataDir,
     );
   } catch (err) {
-    if (err instanceof Error && err.message === 'ABORTED') {
+    if (
+      handle.controller.signal.aborted ||
+      (err instanceof Error && err.message === 'ABORTED')
+    ) {
       await updateJobRecord(
         jobId,
         (cur) => ({

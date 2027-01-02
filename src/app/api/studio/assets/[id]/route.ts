@@ -25,7 +25,7 @@ export async function GET(
 
     const found = await getAssetWithAbsolutePath(id);
     if (!found) {
-      return errorJson('SESSION_NOT_FOUND', '未找到对应的媒体文件', 404);
+      return errorJson('NOT_FOUND', '未找到对应的媒体文件', 404);
     }
 
     const url = new URL(request.url);

@@ -477,7 +477,6 @@ def sync_weights():
                 repo_id=entry["repo_id"],
                 filename=entry["hf_path"],
                 local_dir=str(raw_stage_dir),
-                local_dir_use_symlinks=False,
             )
         except Exception as first_exc:
             pat = entry.get("fallback_pattern")
@@ -491,7 +490,6 @@ def sync_weights():
                 repo_id=entry["repo_id"],
                 filename=hits[0],
                 local_dir=str(raw_stage_dir),
-                local_dir_use_symlinks=False,
             )
         dl_path = Path(dl)
         if dl_path.resolve() != target_file.resolve():
@@ -505,65 +503,28 @@ def sync_weights():
         run(["rsync", "-ah", f"{DRIVE_MODEL_DIR}/", f"{ACTIVE_MODEL_DIR}/"])
 
     yaml_lines = []
-    if Path("/content/cache/minimax-h3").exists() or MODEL_ID == "minimax-h3":
-        v_base = ACTIVE_MODEL_DIR if MODEL_ID == "minimax-h3" else "/content/cache/minimax-h3"
-        yaml_lines.extend([
-            "colab_studio_minimax_h3:",
-            f"  base_path: {json.dumps(v_base)}",
-            "  diffusion_models: diffusion_models",
-            "  text_encoders: text_encoders",
-            "  vae: vae",
-            "  loras: loras",
-        ])
-    elif Path(SHARED_VIDEO_DRIVE_DIR).exists():
-        yaml_lines.extend([
-            "colab_studio_minimax_h3:",
-            f"  base_path: {json.dumps(SHARED_VIDEO_DRIVE_DIR)}",
-            "  diffusion_models: diffusion_models",
-            "  text_encoders: text_encoders",
-            "  vae: vae",
-            "  loras: loras",
-        ])
-
-    if Path("/content/cache/minimax-h3-image").exists() or MODEL_ID == "minimax-h3-image":
-        i_base = ACTIVE_MODEL_DIR if MODEL_ID == "minimax-h3-image" else "/content/cache/minimax-h3-image"
-        yaml_lines.extend([
-            "colab_studio_minimax_h3_image:",
-            f"  base_path: {json.dumps(i_base)}",
-            "  diffusion_models: diffusion_models",
-            "  text_encoders: text_encoders",
-            "  vae: vae",
-            "  loras: loras",
-        ])
-    elif Path("/content/drive/MyDrive/colab-models/minimax-h3-image").exists():
-        yaml_lines.extend([
-            "colab_studio_minimax_h3_image:",
-            f"  base_path: {json.dumps('/content/drive/MyDrive/colab-models/minimax-h3-image')}",
-            "  diffusion_models: diffusion_models",
-            "  text_encoders: text_encoders",
-            "  vae: vae",
-            "  loras: loras",
-        ])
-
-    if Path("/content/cache/qwen-image-edit-2511").exists() or MODEL_ID == "qwen-image-edit-2511":
-        q_base = ACTIVE_MODEL_DIR if MODEL_ID == "qwen-image-edit-2511" else "/content/cache/qwen-image-edit-2511"
-        yaml_lines.extend([
-            "colab_studio_qwen_edit_2511:",
-            f"  base_path: {json.dumps(q_base)}",
-            "  diffusion_models: diffusion_models",
-            "  text_encoders: text_encoders",
-            "  vae: vae",
-            "  loras: loras",
-        ])
-    elif Path("/content/drive/MyDrive/colab-models/qwen-image-edit-2511").exists():
-        yaml_lines.extend([
-            "colab_studio_qwen_edit_2511:",
-            f"  base_path: {json.dumps('/content/drive/MyDrive/colab-models/qwen-image-edit-2511')}",
-            "  diffusion_models: diffusion_models",
-            "  text_encoders: text_encoders",
-            "  vae: vae",
-            "  loras: loras",
-        ])
+    model_path_entries = [
+        ("colab_studio_minimax_h3", "minimax-h3", "/content/cache/minimax-h3", SHARED_VIDEO_DRIVE_DIR),
+        ("colab_studio_minimax_h3_image", "minimax-h3-image", "/content/cache/minimax-h3-image", "/content/drive/MyDrive/colab-models/minimax-h3-image"),
+        ("colab_studio_qwen_edit_2511", "qwen-image-edit-2511", "/content/cache/qwen-image-edit-2511", "/content/drive/MyDrive/colab-models/qwen-image-edit-2511"),
+    ]
+    for section_key, entry_model_id, cache_dir, drive_dir in model_path_entries:
+        resolved_base = None
+        if MODEL_ID == entry_model_id:
+            resolved_base = ACTIVE_MODEL_DIR
+        elif Path(cache_dir).exists():
+            resolved_base = cache_dir
+        elif Path(drive_dir).exists():
+            resolved_base = drive_dir
+        if resolved_base:
+            yaml_lines.extend([
+                f"{section_key}:",
+                f"  base_path: {json.dumps(resolved_base)}",
+                "  diffusion_models: diffusion_models",
+                "  text_encoders: text_encoders",
+                "  vae: vae",
+                "  loras: loras",
+            ])
 
     Path("/content/extra_model_paths.yaml").write_text("\\n".join(yaml_lines) + "\\n", encoding="utf-8")
     print("[OK] 已写入 /content/extra_model_paths.yaml", flush=True)

@@ -1,4 +1,5 @@
 import { type GpuModel, SESSION_NAME_REGEX } from '@/lib/schemas/common';
+import { CLOUDFLARED_DOWNLOAD_CMD } from '@/lib/deployments/shared/comfy-runtime';
 import {
   DEFAULT_HF_GGUF_LLM_DEPLOYMENT,
   type DriveCacheMode,
@@ -750,7 +751,6 @@ def sync_weights():
             repo_id=HF_REPO_ID,
             filename=rel,
             local_dir=STORAGE_DIR,
-            local_dir_use_symlinks=False,
         )
 
     if USE_DRIVE_CACHE and DRIVE_CACHE_MODE == "nvme-sync":
@@ -877,7 +877,7 @@ export function generateHfGgufLlmCliSteps(options: {
   const tunnelCmd =
     cfg.exposureMode === 'ssh-tunnel'
       ? `ssh -N -T -L 127.0.0.1:${cfg.localPort}:127.0.0.1:${cfg.remotePort} -o "ProxyCommand=colab ssh --proxy-mode -s ${safeSessionName}" -o ExitOnForwardFailure=yes root@colab`
-      : `colab exec -s ${safeSessionName} "npx --yes cloudflared tunnel --url http://127.0.0.1:${cfg.remotePort}"`;
+      : `colab ssh -s ${safeSessionName} -- "${CLOUDFLARED_DOWNLOAD_CMD} && cloudflared tunnel --url http://127.0.0.1:${cfg.remotePort}"`;
 
   return [
     {

@@ -114,6 +114,10 @@ describe('MiniMax-H3 deployment module', () => {
     expect(nvmeScript).toContain('rsync');
     expect(nvmeScript).toContain('/content/cache/minimax-h3');
     expect(nvmeScript).toContain('def stop_existing_process(');
+    expect(nvmeScript).toContain('stop_existing_process(["-x", "llama-server"], "llama-server")');
+    expect(nvmeScript).toContain('shlex.join(');
+    expect(nvmeScript).toContain('json.dumps(ACTIVE_MODEL_DIR)');
+    expect(nvmeScript).not.toContain('local_dir_use_symlinks');
     expect(nvmeScript).toContain('subprocess.Popen(');
     expect(nvmeScript).toContain('torch.cuda.is_available()');
 

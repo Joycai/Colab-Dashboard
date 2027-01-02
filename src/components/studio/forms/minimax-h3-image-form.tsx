@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import {
   ChevronDown,
   Crop,
@@ -10,6 +10,11 @@ import {
   Sparkles,
   Trash2,
 } from 'lucide-react';
+import { normalizeGpuModel } from '@/components/studio/forms/shared';
+import {
+  uploadStudioBlobAsAsset,
+  useStudioCropper,
+} from '@/components/studio/forms/use-studio-media';
 import { ApiClientError, apiRequest } from '@/lib/api-client';
 import type { MiniMaxH3AttentionMode } from '@/lib/schemas/deployment';
 import type {
@@ -73,23 +78,13 @@ export function MiniMaxH3ImageForm({
   const [submitting, setSubmitting] = useState(false);
   const [advancedOpen, setAdvancedOpen] = useState(false);
 
-  const [cropSource, setCropSource] = useState<{
+  const { cropSource, setCropSource, closeCropper } = useStudioCropper<{
     url: string;
     filename: string;
     revokeOnClose: boolean;
-  } | null>(null);
+  }>();
 
-  const uploadBlobAsAsset = async (
-    blob: Blob,
-    filename: string,
-  ): Promise<PublicStudioAsset> => {
-    const form = new FormData();
-    form.append('file', blob, filename);
-    return apiRequest<PublicStudioAsset>('/api/studio/uploads', {
-      method: 'POST',
-      body: form,
-    });
-  };
+  const uploadBlobAsAsset = uploadStudioBlobAsAsset;
 
   const handleFilesInput = async (fileList: FileList | null) => {
     if (!fileList || fileList.length === 0) return;
@@ -144,25 +139,6 @@ export function MiniMaxH3ImageForm({
       revokeOnClose: true,
     });
   };
-
-  const closeCropper = () => {
-    if (cropSource?.revokeOnClose) {
-      URL.revokeObjectURL(cropSource.url);
-    }
-    setCropSource(null);
-  };
-
-  const cropUrlRef = useRef<string | null>(null);
-  useEffect(() => {
-    cropUrlRef.current = cropSource?.revokeOnClose ? cropSource.url : null;
-  }, [cropSource]);
-  useEffect(() => {
-    return () => {
-      if (cropUrlRef.current) {
-        URL.revokeObjectURL(cropUrlRef.current);
-      }
-    };
-  }, []);
 
   const insertPictureTag = (indexOneBased: number) => {
     const tag = `<Picture ${indexOneBased}>`;
@@ -232,10 +208,7 @@ export function MiniMaxH3ImageForm({
         method: 'POST',
         body: JSON.stringify({
           sessionName,
-          ...(gpuModel &&
-          ['T4', 'L4', 'G4', 'A100', 'H100'].includes(gpuModel.toUpperCase())
-            ? { gpuModel: gpuModel.toUpperCase() }
-            : {}),
+          ...(gpuModel ? { gpuModel: normalizeGpuModel(gpuModel) } : {}),
           modality: 'image',
           params,
         }),

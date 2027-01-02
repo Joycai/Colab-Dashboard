@@ -22,7 +22,7 @@ export async function GET(
     const { projectId } = await context.params;
     const summary = await getRegisteredProject(projectId);
     if (!summary) {
-      return errorJson('SESSION_NOT_FOUND', '未找到已注册的视频项目', 404);
+      return errorJson('NOT_FOUND', '未找到已注册的视频项目', 404);
     }
     const realRoot = await resolveProjectRoot(projectId);
     const detail = await scanDirectorProject({
@@ -47,7 +47,7 @@ export async function DELETE(
     const { projectId } = await context.params;
     const removed = await forgetProject(projectId);
     if (!removed) {
-      return errorJson('SESSION_NOT_FOUND', '未找到对应的最近项目记录', 404);
+      return errorJson('NOT_FOUND', '未找到对应的最近项目记录', 404);
     }
     return okJson({ removed: true });
   } catch (err) {

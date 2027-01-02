@@ -43,6 +43,10 @@ export async function POST(request: Request) {
   try {
     const contentType = request.headers.get('content-type')?.toLowerCase() ?? '';
     if (contentType.includes('multipart/form-data')) {
+      const declaredLength = Number(request.headers.get('content-length') ?? '');
+      if (Number.isFinite(declaredLength) && declaredLength > MAX_VIDEO_UPLOAD_BYTES + 1024 * 1024) {
+        return errorJson('INVALID_INPUT', '文件大小必须在 1 字节到 100 MB 之间', 413);
+      }
       const formData = await request.formData();
       const rawFile = formData.get('file');
       const rawProjectId = String(formData.get('projectId') ?? '').trim();

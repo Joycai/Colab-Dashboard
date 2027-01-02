@@ -76,10 +76,11 @@ describe('Studio SSH tunnel preflight', () => {
       driveModelDir: '/content/drive/MyDrive/colab-models/custom_dir-1',
     });
     const script = buildStudioPrepareScript(req, 'A100');
-    expect(script).toContain('f"  base_path: {json.dumps(v_base)}"');
-    expect(script).toContain('f"  base_path: {json.dumps(SHARED_VIDEO_DRIVE_DIR)}"');
-    expect(script).toContain('f"  base_path: {json.dumps(i_base)}"');
-    expect(script).toContain('f"  base_path: {json.dumps(q_base)}"');
+    expect(script).toContain('f"  base_path: {json.dumps(resolved_base)}"');
+    expect(script).toContain('SHARED_VIDEO_DRIVE_DIR');
+    expect(script).toContain('colab_studio_minimax_h3_image');
+    expect(script).toContain('colab_studio_qwen_edit_2511');
+    expect(script).not.toContain('local_dir_use_symlinks');
   });
 
   it('transitions prepare state to error instead of sticking in preparing when CLI is missing', async () => {

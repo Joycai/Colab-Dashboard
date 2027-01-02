@@ -254,6 +254,10 @@ export async function ensureStudioTunnel(
         entry.status = 'error';
         entry.error = msg;
         entry.updatedAt = new Date().toISOString();
+        terminateChildProcess(child);
+        if (store.tunnels.get(sessionName) === entry) {
+          store.tunnels.delete(sessionName);
+        }
         throw new ColabAdapterError('CLI_EXEC_ERROR', '建立 SSH 本地隧道失败', {
           details: msg,
         });

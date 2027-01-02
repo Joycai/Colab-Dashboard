@@ -42,7 +42,7 @@ export async function GET(
       absPath = await resolveSafeExistingProjectPath(root, rel);
     } catch (err) {
       if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') {
-        return errorJson('SESSION_NOT_FOUND', '未找到项目文件', 404);
+        return errorJson('NOT_FOUND', '未找到项目文件', 404);
       }
       throw err;
     }

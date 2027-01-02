@@ -60,6 +60,10 @@ const SENSITIVE_SYSTEM_PREFIXES = [
   '/usr',
   '/bin',
   '/sbin',
+  '/proc',
+  '/sys',
+  '/dev',
+  '/root',
 ];
 
 function isDisallowedProjectRoot(realPath: string): boolean {
@@ -76,7 +80,7 @@ function isDisallowedProjectRoot(realPath: string): boolean {
   if (normalized === home) {
     return true;
   }
-  const sensitiveHomeDirs = ['.ssh', '.aws', '.gnupg', '.config'];
+  const sensitiveHomeDirs = ['.ssh', '.aws', '.gnupg', '.config', '.kube', '.docker'];
   for (const name of sensitiveHomeDirs) {
     const blocked = path.join(home, name);
     if (normalized === blocked || normalized.startsWith(`${blocked}${path.sep}`)) {
