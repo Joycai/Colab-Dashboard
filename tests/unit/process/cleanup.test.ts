@@ -72,5 +72,19 @@ describe('process cleanup manager', () => {
     );
     expect(kill).toHaveBeenCalledTimes(1);
     expect(kill).toHaveBeenCalledWith('SIGKILL');
+
+    // Force kill must still escalate when SIGTERM was already sent (killed: true)
+    // but the child has not exited yet (exitCode: null).
+    terminateChildProcess(
+      {
+        killed: true,
+        exitCode: null,
+        signalCode: null,
+        kill,
+      } as unknown as ChildProcess,
+      { force: true },
+    );
+    expect(kill).toHaveBeenCalledTimes(2);
+    expect(kill).toHaveBeenLastCalledWith('SIGKILL');
   });
 });

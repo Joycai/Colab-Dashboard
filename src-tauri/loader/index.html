@@ -117,5 +117,32 @@
       <div id="spinner" class="spinner" aria-hidden="true"></div>
       <div id="error-box" role="alert"></div>
     </main>
+    <script>
+      (function () {
+        function renderError(msg) {
+          var status = document.getElementById('status-text');
+          var spinner = document.getElementById('spinner');
+          var box = document.getElementById('error-box');
+          if (status) status.textContent = '本地服务启动失败';
+          if (spinner) spinner.style.display = 'none';
+          if (box) {
+            box.textContent = msg;
+            box.classList.add('visible');
+          }
+        }
+        window.addEventListener('DOMContentLoaded', function () {
+          var invoke =
+            window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.invoke;
+          if (typeof invoke !== 'function') return;
+          invoke('get_startup_error')
+            .then(function (msg) {
+              if (typeof msg === 'string' && msg.length > 0) {
+                renderError(msg);
+              }
+            })
+            .catch(function () {});
+        });
+      })();
+    </script>
   </body>
 </html>

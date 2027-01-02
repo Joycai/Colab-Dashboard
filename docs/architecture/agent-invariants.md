@@ -41,3 +41,8 @@
 1. **真机契约先验核对**：由于官方 `google-colab-cli` 输出可能随版本迭代变化，在实现或修改某个 CLI 解析器之前，必须先对照本地 `colab --help` 与真实命令输出，并将去敏后的样本保存到 `tests/fixtures/colab-cli/`。
 2. **禁止静默吞掉解析错误**：如果 CLI 返回码为 `0` 但输出格式无法按预期解析，解析器不得默默返回空数组或 `0` 积分掩盖问题，而应返回带有 `parseStatus: 'degraded'` 与脱敏 `rawSummary` 的明确结构，供界面与用户排查。
 3. **双模式可测试性**：所有依赖 CLI 的服务端逻辑通过 `ColabCliAdapter` 接口抽象，同时支持 `real` 与 `mock` 模式，确保无网络/无配额环境下仍可完整跑通单元测试与 UI 联调。
+
+## 7. 出站 URL / SSRF 防护与临时 SSH 隧道策略
+
+1. **回环与出站请求校验**：访问本地 ComfyUI 或 `llama-server` 隧道端点必须经 `assertLoopbackHttpUrl`（`src/server/http/url-guard.ts`）校验为 `http://127.0.0.1:<port>` 且无内嵌凭据；访问外部媒体或 LLM/MCP 地址必须经 `assertSafeOutboundUrl` / `fetchWithSafeRedirects` 阻止私网、元数据、链路本地及过渡 IPv6 地址，并在跨源重定向时剥离 `Authorization`/`Cookie`。
+2. **Colab 临时 VM SSH 主机密钥策略**：`src/server/runtime/ssh-tunnel.ts` 中 `StrictHostKeyChecking=no` 与 `UserKnownHostsFile=/dev/null` 仅作用于通过已认证 `colab ssh --proxy-mode` 管道连接的临时 `root@colab` 会话（Colab 每次分配新 VM 都会重建主机密钥）。

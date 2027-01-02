@@ -16,9 +16,14 @@ colab-dashboard/
 │   │   ├── page.tsx                    # 首页总览（Dashboard）
 │   │   ├── instances/page.tsx          # 实例管理页面（/instances）
 │   │   ├── studio/page.tsx             # 多模态创作工坊页面（/studio）
+│   │   ├── director/page.tsx           # 视频导演工作台页面（/director）
 │   │   ├── llm/page.tsx                # LLM API 网关控制台（/llm）
 │   │   ├── presets/page.tsx            # 模板配置页面（/presets）
+│   │   ├── error.tsx / global-error.tsx# 路由级与全局错误边界
 │   │   └── api/
+│   │       ├── health/route.ts         # GET：健康检查（桌面端回传 X-Colab-Instance-Token）
+│   │       ├── system/open-url/route.ts# POST：受控打开外部 http/https 链接
+│   │       ├── director/               # 视频项目扫描、资产暂存、Blender GLB、MCP 与 Flow 续拍
 │   │       ├── cli/
 │   │       │   ├── status/route.ts     # GET：探测本地 Colab CLI 状态
 │   │       │   └── config/route.ts     # PATCH：保存/清除自定义 CLI 路径
