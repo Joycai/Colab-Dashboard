@@ -1,23 +1,17 @@
 'use client';
 
 import { useState } from 'react';
-import {
-  AlertTriangle,
-  ChevronDown,
-  Crop,
-  ImagePlus,
-  Loader2,
-  Plus,
-  Shirt,
-  Sparkles,
-  Trash2,
-  Wand2,
-} from 'lucide-react';
+import { Loader2, Shirt, Sparkles, Wand2 } from 'lucide-react';
+import { useConsoleActions } from '@/components/console-provider';
+import { CharacterAdvancedSection } from '@/components/studio/forms/character-studio/character-advanced-section';
+import { CharacterLoraSection } from '@/components/studio/forms/character-studio/character-lora-section';
+import { CharacterMediaSlots } from '@/components/studio/forms/character-studio/character-media-slots';
 import { normalizeGpuModel } from '@/components/studio/forms/shared';
 import {
   uploadStudioBlobAsAsset,
   useStudioCropper,
 } from '@/components/studio/forms/use-studio-media';
+import { ImageCropperModal } from '@/components/studio/image-cropper-modal';
 import { ApiClientError, apiRequest } from '@/lib/api-client';
 import type { MiniMaxH3AttentionMode } from '@/lib/schemas/deployment';
 import type {
@@ -36,8 +30,6 @@ import {
   buildCharacterTaskPromptTemplate,
   getRecommendedQwenLorasForTask,
 } from '@/lib/studio/models/qwen-image-edit-2511';
-import { useConsoleActions } from '@/components/console-provider';
-import { ImageCropperModal } from '@/components/studio/image-cropper-modal';
 
 export type CharacterStudioEngine = 'qwen-image-edit-2511' | 'minimax-h3-image';
 
@@ -153,8 +145,6 @@ export function CharacterStudioForm({
     TASK_TABS.find((item) => item.id === draft.task) ?? TASK_TABS[0];
   const maxRefs = draft.engine === 'qwen-image-edit-2511' ? 3 : 16;
 
-  const uploadBlobAsAsset = uploadStudioBlobAsAsset;
-
   const handleUploadToSlot = async (
     file: File | undefined,
     slotIndex: number,
@@ -162,17 +152,14 @@ export function CharacterStudioForm({
     if (!file) return;
     setUploadingSlot(String(slotIndex));
     try {
-      const uploaded = await uploadBlobAsAsset(file, file.name);
+      const uploaded = await uploadStudioBlobAsAsset(file, file.name);
       const nextAssets = [...draft.refAssets];
       if (slotIndex < nextAssets.length) {
         nextAssets[slotIndex] = uploaded;
       } else {
         nextAssets.push(uploaded);
       }
-      onChange({
-        ...draft,
-        refAssets: nextAssets.slice(0, maxRefs),
-      });
+      onChange({ ...draft, refAssets: nextAssets.slice(0, maxRefs) });
       notify({ type: 'success', message: `已上传 ${uploaded.filename}` });
     } catch (err) {
       notify({
@@ -237,11 +224,9 @@ export function CharacterStudioForm({
     const lightningEnabled =
       draft.qwenLoras.find((l) => l.name.includes('Lightning'))?.enabled ??
       true;
-
     const customUserQwenLoras = draft.qwenLoras.filter(
       (l) => !QWEN_EDIT_2511_COMMUNITY_LORAS.some((c) => c.filename === l.name),
     );
-
     const nextPrompt =
       !draft.prompt.trim() || isPrevTemplate
         ? buildCharacterTaskPromptTemplate(draft.engine, nextTask, {
@@ -280,17 +265,14 @@ export function CharacterStudioForm({
 
   const toggleBuiltinQwenLora = (filename: string, defaultStrength: number) => {
     const existing = draft.qwenLoras.find((item) => item.name === filename);
-    let nextList: StudioLoraSelection[];
-    if (existing) {
-      nextList = draft.qwenLoras.map((item) =>
-        item.name === filename ? { ...item, enabled: !item.enabled } : item,
-      );
-    } else {
-      nextList = [
-        ...draft.qwenLoras,
-        { name: filename, strength: defaultStrength, enabled: true },
-      ];
-    }
+    const nextList = existing
+      ? draft.qwenLoras.map((item) =>
+          item.name === filename ? { ...item, enabled: !item.enabled } : item,
+        )
+      : [
+          ...draft.qwenLoras,
+          { name: filename, strength: defaultStrength, enabled: true },
+        ];
 
     const isLightning = filename.includes('Lightning');
     const lightningNowEnabled = isLightning
@@ -300,11 +282,7 @@ export function CharacterStudioForm({
     onChange({
       ...draft,
       qwenLoras: nextList,
-      steps: isLightning
-        ? lightningNowEnabled
-          ? 4
-          : 20
-        : draft.steps,
+      steps: isLightning ? (lightningNowEnabled ? 4 : 20) : draft.steps,
       cfg: isLightning ? (lightningNowEnabled ? 1.0 : 4.0) : draft.cfg,
     });
   };
@@ -380,7 +358,6 @@ export function CharacterStudioForm({
       });
       return;
     }
-
     if (!comfyReady && !isMock) {
       notify({
         type: 'error',
@@ -389,15 +366,16 @@ export function CharacterStudioForm({
       });
       return;
     }
-
     if (!draft.prompt.trim()) {
       notify({ type: 'error', message: '请输入编辑或一致性指令。' });
       return;
     }
-
     const needsTwo =
       draft.task === 'character-swap' || draft.task === 'outfit-swap';
-    if (draft.refAssets.length === 0 || (needsTwo && draft.refAssets.length < 2)) {
+    if (
+      draft.refAssets.length === 0 ||
+      (needsTwo && draft.refAssets.length < 2)
+    ) {
       notify({
         type: 'error',
         message: needsTwo
@@ -410,7 +388,6 @@ export function CharacterStudioForm({
     const parsedSeed = draft.seedText.trim()
       ? Number.parseInt(draft.seedText.trim(), 10)
       : undefined;
-
     const effectiveRefs =
       draft.task === 'extract-outfit'
         ? draft.refAssets.slice(0, 1)
@@ -479,9 +456,10 @@ export function CharacterStudioForm({
   };
 
   const compatibleRemoteLoras = availableLoras.filter(
-    (l) => !l.toLowerCase().includes('minimax_h3_') && !l.toLowerCase().includes('h3_character_swap'),
+    (l) =>
+      !l.toLowerCase().includes('minimax_h3_') &&
+      !l.toLowerCase().includes('h3_character_swap'),
   );
-
   const resolutionPresets =
     draft.engine === 'qwen-image-edit-2511'
       ? QWEN_EDIT_2511_RESOLUTION_PRESETS
@@ -492,7 +470,6 @@ export function CharacterStudioForm({
       onSubmit={(e) => void handleSubmit(e)}
       className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs"
     >
-      {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <Shirt className="h-4.5 w-4.5 text-slate-700" />
@@ -505,57 +482,50 @@ export function CharacterStudioForm({
         </span>
       </div>
 
-      {/* Dual Engine Selector */}
       <div className="space-y-1.5">
         <span className="text-[11px] font-semibold text-slate-700">
           推理底座引擎
         </span>
         <div className="grid grid-cols-2 gap-1.5">
-          <button
-            type="button"
-            onClick={() => handleEngineSwitch('qwen-image-edit-2511')}
-            className={`btn-press rounded-xl border px-3 py-2 text-left transition-colors ${
-              draft.engine === 'qwen-image-edit-2511'
-                ? 'border-slate-900 bg-slate-900 text-white'
-                : 'border-slate-200 bg-slate-50/70 text-slate-700 hover:bg-slate-100'
-            }`}
-          >
-            <div className="text-xs font-semibold">Qwen-Image-Edit-2511</div>
-            <div
-              className={`mt-0.5 text-[10px] ${
-                draft.engine === 'qwen-image-edit-2511'
-                  ? 'text-emerald-300'
-                  : 'text-slate-500'
+          {(
+            [
+              {
+                id: 'qwen-image-edit-2511' as const,
+                title: 'Qwen-Image-Edit-2511',
+                note: 'L4 24GB 流畅 · 社区换头/多视角 LoRA 全',
+              },
+              {
+                id: 'minimax-h3-image' as const,
+                title: 'MiniMax-H3-Image 4K',
+                note: '复用 H3 权重 · 16MP 直出 · 最多 16 图',
+              },
+            ] as const
+          ).map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => handleEngineSwitch(item.id)}
+              className={`btn-press rounded-xl border px-3 py-2 text-left transition-colors ${
+                draft.engine === item.id
+                  ? 'border-slate-900 bg-slate-900 text-white'
+                  : 'border-slate-200 bg-slate-50/70 text-slate-700 hover:bg-slate-100'
               }`}
             >
-              L4 24GB 流畅 · 社区换头/多视角 LoRA 全
-            </div>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => handleEngineSwitch('minimax-h3-image')}
-            className={`btn-press rounded-xl border px-3 py-2 text-left transition-colors ${
-              draft.engine === 'minimax-h3-image'
-                ? 'border-slate-900 bg-slate-900 text-white'
-                : 'border-slate-200 bg-slate-50/70 text-slate-700 hover:bg-slate-100'
-            }`}
-          >
-            <div className="text-xs font-semibold">MiniMax-H3-Image 4K</div>
-            <div
-              className={`mt-0.5 text-[10px] ${
-                draft.engine === 'minimax-h3-image'
-                  ? 'text-emerald-300'
-                  : 'text-slate-500'
-              }`}
-            >
-              复用 H3 权重 · 16MP 直出 · 最多 16 图
-            </div>
-          </button>
+              <div className="text-xs font-semibold">{item.title}</div>
+              <div
+                className={`mt-0.5 text-[10px] ${
+                  draft.engine === item.id
+                    ? 'text-emerald-300'
+                    : 'text-slate-500'
+                }`}
+              >
+                {item.note}
+              </div>
+            </button>
+          ))}
         </div>
       </div>
 
-      {/* Task Switcher */}
       <div className="grid grid-cols-2 gap-1.5 rounded-xl border border-slate-200 bg-slate-50 p-1 sm:grid-cols-4">
         {TASK_TABS.map((tab) => (
           <button
@@ -573,193 +543,32 @@ export function CharacterStudioForm({
         ))}
       </div>
 
-      {/* Structured Input Image Slots */}
-      <div className="space-y-2.5">
-        <div className="flex items-center justify-between gap-2">
-          <span className="text-xs font-semibold text-slate-800">
-            结构化参考图槽位 ({draft.refAssets.length}/{maxRefs})
-          </span>
-          <label className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100">
-            <Crop className="h-3 w-3" />
-            <span>从设定图裁切导入</span>
-            <input
-              type="file"
-              accept="image/png,image/jpeg,image/webp"
-              className="hidden"
-              onChange={(e) => {
-                const file = e.target.files?.[0];
-                if (file) {
-                  setCropSource({
-                    url: URL.createObjectURL(file),
-                    filename: file.name,
-                    revokeOnClose: true,
-                  });
-                }
-                e.target.value = '';
-              }}
-            />
-          </label>
-        </div>
+      <CharacterMediaSlots
+        draft={draft}
+        onChange={onChange}
+        slot1Label={activeTaskMeta.slot1Label}
+        slot2Label={activeTaskMeta.slot2Label}
+        maxRefs={maxRefs}
+        uploadingSlot={uploadingSlot}
+        onUploadToSlot={(file, slotIdx) => void handleUploadToSlot(file, slotIdx)}
+        onOpenLocalCropper={(file) => {
+          if (!file) return;
+          setCropSource({
+            url: URL.createObjectURL(file),
+            filename: file.name,
+            revokeOnClose: true,
+          });
+        }}
+        onOpenAssetCropper={(asset, replaceIndex) =>
+          setCropSource({
+            url: asset.url,
+            filename: asset.filename,
+            revokeOnClose: false,
+            replaceIndex,
+          })
+        }
+      />
 
-        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-          {[0, 1].map((slotIdx) => {
-            if (slotIdx === 1 && activeTaskMeta.slot2Label === null) {
-              return null;
-            }
-            const slotAsset = draft.refAssets[slotIdx] ?? null;
-            const slotLabel =
-              slotIdx === 0
-                ? activeTaskMeta.slot1Label
-                : (activeTaskMeta.slot2Label ?? '补充参考图');
-            const refTag =
-              draft.engine === 'qwen-image-edit-2511'
-                ? `image${slotIdx + 1}`
-                : `<Picture ${slotIdx + 1}>`;
-
-            return (
-              <div key={slotIdx} className="space-y-1">
-                <div className="flex items-center justify-between gap-1 text-[11px]">
-                  <span className="truncate font-medium text-slate-700">
-                    {slotLabel}
-                  </span>
-                  <code className="rounded bg-slate-100 px-1 py-0.5 font-mono text-[10px] text-slate-700">
-                    {refTag}
-                  </code>
-                </div>
-
-                {slotAsset ? (
-                  <div className="overflow-hidden rounded-xl border border-slate-200 bg-slate-50">
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img
-                      src={slotAsset.url}
-                      alt={slotAsset.filename}
-                      className="h-28 w-full object-cover"
-                    />
-                    <div className="flex items-center justify-between gap-1 bg-white px-2 py-1 text-[11px]">
-                      <span className="truncate text-slate-600">
-                        {slotAsset.filename}
-                      </span>
-                      <div className="flex items-center gap-1">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setCropSource({
-                              url: slotAsset.url,
-                              filename: slotAsset.filename,
-                              revokeOnClose: false,
-                              replaceIndex: slotIdx,
-                            })
-                          }
-                          title="裁切重传"
-                          className="rounded p-0.5 text-slate-500 hover:bg-slate-100 hover:text-slate-800"
-                        >
-                          <Crop className="h-3 w-3" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            onChange({
-                              ...draft,
-                              refAssets: draft.refAssets.filter(
-                                (_, i) => i !== slotIdx,
-                              ),
-                            })
-                          }
-                          title="移除"
-                          className="rounded p-0.5 text-rose-500 hover:bg-rose-50"
-                        >
-                          <Trash2 className="h-3 w-3" />
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                ) : slotIdx === 1 && draft.refAssets.length === 0 ? (
-                  <div className="flex h-32 cursor-not-allowed flex-col items-center justify-center gap-1 rounded-xl border border-dashed border-slate-200 bg-slate-50/40 px-2 text-center text-[11px] text-slate-400">
-                    <ImagePlus className="h-4 w-4 text-slate-300" />
-                    <span>请先上传槽位 #1</span>
-                  </div>
-                ) : (
-                  <label className="flex h-32 cursor-pointer flex-col items-center justify-center gap-1 rounded-xl border border-dashed border-slate-300 bg-slate-50/70 px-2 text-center text-[11px] text-slate-500 hover:border-slate-400 hover:bg-slate-100/70">
-                    {uploadingSlot === String(slotIdx) ? (
-                      <Loader2 className="h-4 w-4 animate-spin text-slate-700" />
-                    ) : (
-                      <ImagePlus className="h-4 w-4 text-slate-600" />
-                    )}
-                    <span>上传槽位 #{slotIdx + 1}</span>
-                    <input
-                      type="file"
-                      accept="image/png,image/jpeg,image/webp"
-                      className="hidden"
-                      onChange={(e) => {
-                        void handleUploadToSlot(e.target.files?.[0], slotIdx);
-                        e.target.value = '';
-                      }}
-                    />
-                  </label>
-                )}
-              </div>
-            );
-          })}
-        </div>
-
-        {/* Extra Reference Slots (Slot 3+) */}
-        {((activeTaskMeta.slot2Label !== null && draft.refAssets.length >= 2) ||
-          draft.refAssets.length > 2) && (
-          <div className="flex flex-wrap items-center gap-2 pt-1">
-            {draft.refAssets.slice(2).map((asset, extraIdx) => (
-              <div
-                key={asset.id}
-                className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-[11px]"
-              >
-                <span className="font-mono text-[10px] font-semibold text-slate-700">
-                  {draft.engine === 'qwen-image-edit-2511'
-                    ? `image${extraIdx + 3}`
-                    : `<Picture ${extraIdx + 3}>`}
-                </span>
-                <span className="max-w-[90px] truncate text-slate-600">
-                  {asset.filename}
-                </span>
-                <button
-                  type="button"
-                  onClick={() =>
-                    onChange({
-                      ...draft,
-                      refAssets: draft.refAssets.filter(
-                        (_, i) => i !== extraIdx + 2,
-                      ),
-                    })
-                  }
-                  className="text-rose-500 hover:text-rose-700"
-                >
-                  <Trash2 className="h-3 w-3" />
-                </button>
-              </div>
-            ))}
-
-            {activeTaskMeta.slot2Label !== null &&
-              draft.refAssets.length < maxRefs && (
-                <label className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-dashed border-slate-300 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-600 hover:bg-slate-50">
-                  <Plus className="h-3 w-3" />
-                  <span>追加配饰/补充参考图</span>
-                  <input
-                    type="file"
-                    accept="image/png,image/jpeg,image/webp"
-                    className="hidden"
-                    onChange={(e) => {
-                      void handleUploadToSlot(
-                        e.target.files?.[0],
-                        draft.refAssets.length,
-                      );
-                      e.target.value = '';
-                    }}
-                  />
-                </label>
-              )}
-          </div>
-        )}
-      </div>
-
-      {/* Consistency Options & Quick Prompt Builder */}
       <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50/70 p-3 text-xs">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-3">
@@ -827,7 +636,6 @@ export function CharacterStudioForm({
         )}
       </div>
 
-      {/* Prompt */}
       <div className="space-y-1.5">
         <label
           htmlFor="studio-character-prompt"
@@ -844,173 +652,17 @@ export function CharacterStudioForm({
         />
       </div>
 
-      {/* Community LoRA Panel */}
-      <div className="space-y-2.5 rounded-xl border border-slate-200 bg-slate-50/70 p-3">
-        <div className="flex items-center justify-between">
-          <span className="text-xs font-semibold text-slate-800">
-            社区 LoRA 适配器挂载
-          </span>
-          <span className="text-[10px] text-slate-500">
-            {draft.engine === 'qwen-image-edit-2511'
-              ? '自动按任务勾选推荐 LoRA'
-              : '仅支持图像兼容 LoRA'}
-          </span>
-        </div>
+      <CharacterLoraSection
+        draft={draft}
+        onChange={onChange}
+        compatibleRemoteLoras={compatibleRemoteLoras}
+        customLoraInput={customLoraInput}
+        onChangeCustomLoraInput={setCustomLoraInput}
+        onToggleBuiltinQwenLora={toggleBuiltinQwenLora}
+        onUpdateLoraStrength={updateLoraStrength}
+        onAddCustomLora={addCustomLora}
+      />
 
-        {draft.engine === 'qwen-image-edit-2511' ? (
-          <div className="space-y-2">
-            {QWEN_EDIT_2511_COMMUNITY_LORAS.map((item) => {
-              const state = draft.qwenLoras.find(
-                (l) => l.name === item.filename,
-              );
-              const enabled = Boolean(state?.enabled);
-              const strength = state?.strength ?? item.defaultStrength;
-              return (
-                <div
-                  key={item.id}
-                  className="rounded-lg border border-slate-200 bg-white p-2.5 text-[11px]"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <label className="flex items-center gap-2 font-medium text-slate-800">
-                      <input
-                        type="checkbox"
-                        checked={enabled}
-                        onChange={() =>
-                          toggleBuiltinQwenLora(
-                            item.filename,
-                            item.defaultStrength,
-                          )
-                        }
-                        className="h-3.5 w-3.5 rounded border-slate-300"
-                      />
-                      <span>{item.label}</span>
-                    </label>
-                    {enabled && (
-                      <div className="flex items-center gap-1.5">
-                        <span className="text-[10px] text-slate-500">强度</span>
-                        <input
-                          type="number"
-                          step="any"
-                          min={0}
-                          max={2}
-                          value={strength}
-                          onChange={(e) => {
-                            const parsed = Number.parseFloat(e.target.value);
-                            updateLoraStrength(
-                              item.filename,
-                              Number.isFinite(parsed)
-                                ? Math.min(2, Math.max(0, parsed))
-                                : 1.0,
-                            );
-                          }}
-                          className="w-14 rounded border border-slate-300 px-1.5 py-0.5 text-center font-mono text-[10px]"
-                        />
-                      </div>
-                    )}
-                  </div>
-                  <p className="mt-1 text-[10px] text-slate-500">
-                    {item.description}
-                  </p>
-                </div>
-              );
-            })}
-          </div>
-        ) : (
-          <div className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-2 text-[11px] text-amber-900">
-            <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-700" />
-            <span>
-              MiniMax-H3-Image 主要依赖原生 <code className="font-mono">&lt;Picture N&gt;</code> 多图注意力。请勿挂载视频版{' '}
-              <code className="font-mono">h3_character_swap_v1.5</code> LoRA（仅用于 H3 视频模型）。
-            </span>
-          </div>
-        )}
-
-        {/* Custom LoRA List & Picker */}
-        {(draft.engine === 'qwen-image-edit-2511'
-          ? draft.qwenLoras.filter(
-              (l) =>
-                !QWEN_EDIT_2511_COMMUNITY_LORAS.some(
-                  (c) => c.filename === l.name,
-                ),
-            )
-          : draft.minimaxLoras
-        ).map((lora) => (
-          <div
-            key={lora.name}
-            className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px]"
-          >
-            <span className="truncate font-mono text-slate-700">
-              {lora.name}
-            </span>
-            <div className="flex items-center gap-1.5">
-              <input
-                type="number"
-                step="any"
-                min={0}
-                max={2}
-                value={lora.strength}
-                onChange={(e) => {
-                  const parsed = Number.parseFloat(e.target.value);
-                  updateLoraStrength(
-                    lora.name,
-                    Number.isFinite(parsed)
-                      ? Math.min(2, Math.max(0, parsed))
-                      : 1.0,
-                  );
-                }}
-                className="w-14 rounded border border-slate-300 px-1.5 py-0.5 text-center font-mono text-[10px]"
-              />
-              <button
-                type="button"
-                onClick={() =>
-                  draft.engine === 'qwen-image-edit-2511'
-                    ? onChange({
-                        ...draft,
-                        qwenLoras: draft.qwenLoras.filter(
-                          (item) => item.name !== lora.name,
-                        ),
-                      })
-                    : onChange({
-                        ...draft,
-                        minimaxLoras: draft.minimaxLoras.filter(
-                          (item) => item.name !== lora.name,
-                        ),
-                      })
-                }
-                className="text-rose-500 hover:text-rose-700"
-              >
-                <Trash2 className="h-3 w-3" />
-              </button>
-            </div>
-          </div>
-        ))}
-
-        <div className="flex items-center gap-1.5 pt-1">
-          <input
-            type="text"
-            list="studio-remote-loras"
-            value={customLoraInput}
-            onChange={(e) => setCustomLoraInput(e.target.value)}
-            placeholder="可选：输入或选择远端自定义图像 LoRA (.safetensors)"
-            className="min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-[11px]"
-          />
-          <datalist id="studio-remote-loras">
-            {compatibleRemoteLoras.map((name) => (
-              <option key={name} value={name} />
-            ))}
-          </datalist>
-          <button
-            type="button"
-            onClick={addCustomLora}
-            className="btn-press inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-[11px] font-medium text-slate-700 hover:bg-slate-100"
-          >
-            <Plus className="h-3 w-3" />
-            <span>挂载 LoRA</span>
-          </button>
-        </div>
-      </div>
-
-      {/* Resolution Presets */}
       <div className="space-y-1.5">
         <span className="text-xs font-semibold text-slate-800">
           输出分辨率（默认自动匹配底图）
@@ -1065,108 +717,12 @@ export function CharacterStudioForm({
         </div>
       </div>
 
-      {/* Advanced Section */}
-      <div className="rounded-xl border border-slate-200 bg-slate-50/70">
-        <button
-          type="button"
-          aria-expanded={advancedOpen}
-          onClick={() => setAdvancedOpen((prev) => !prev)}
-          className="flex w-full items-center justify-between px-3 py-2 text-xs font-medium text-slate-700"
-        >
-          <span>高级参数（步数 / CFG / Shift / Seed）</span>
-          <ChevronDown
-            data-open={advancedOpen ? 'true' : 'false'}
-            className="disclosure-chevron h-3.5 w-3.5"
-          />
-        </button>
-
-        {advancedOpen && (
-          <div className="disclosure-panel grid grid-cols-2 gap-3 border-t border-slate-200 p-3 text-xs">
-            <div className="space-y-1">
-              <label className="font-medium text-slate-700">采样步数</label>
-              <input
-                type="number"
-                min={1}
-                max={draft.engine === 'minimax-h3-image' ? 30 : 50}
-                value={draft.steps}
-                onChange={(e) =>
-                  onChange({
-                    ...draft,
-                    steps: Math.min(
-                      draft.engine === 'minimax-h3-image' ? 30 : 50,
-                      Math.max(1, Number.parseInt(e.target.value, 10) || 4),
-                    ),
-                  })
-                }
-                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
-              />
-            </div>
-
-            {draft.engine === 'qwen-image-edit-2511' && (
-              <div className="space-y-1">
-                <label className="font-medium text-slate-700">
-                  CFG 引导（Lightning 用 1.0）
-                </label>
-                <input
-                  type="number"
-                  step="any"
-                  min={1}
-                  max={10}
-                  value={draft.cfg}
-                  onChange={(e) =>
-                    onChange({
-                      ...draft,
-                      cfg: Math.min(
-                        10,
-                        Math.max(1, Number.parseFloat(e.target.value) || 1),
-                      ),
-                    })
-                  }
-                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
-                />
-              </div>
-            )}
-
-            <div className="space-y-1">
-              <label className="font-medium text-slate-700">AuraFlow Shift</label>
-              <input
-                type="number"
-                step="any"
-                min={1}
-                max={draft.engine === 'qwen-image-edit-2511' ? 10 : 15}
-                value={draft.shift}
-                onChange={(e) =>
-                  onChange({
-                    ...draft,
-                    shift: Math.min(
-                      draft.engine === 'qwen-image-edit-2511' ? 10 : 15,
-                      Math.max(1, Number.parseFloat(e.target.value) || 3.1),
-                    ),
-                  })
-                }
-                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
-              />
-            </div>
-
-            <div className="space-y-1">
-              <label className="font-medium text-slate-700">
-                随机种子（留空随机）
-              </label>
-              <input
-                type="number"
-                min={0}
-                max={2147483647}
-                value={draft.seedText}
-                onChange={(e) =>
-                  onChange({ ...draft, seedText: e.target.value })
-                }
-                placeholder="自动随机"
-                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
-              />
-            </div>
-          </div>
-        )}
-      </div>
+      <CharacterAdvancedSection
+        draft={draft}
+        onChange={onChange}
+        open={advancedOpen}
+        onToggle={() => setAdvancedOpen((prev) => !prev)}
+      />
 
       <button
         type="submit"
@@ -1178,7 +734,11 @@ export function CharacterStudioForm({
         ) : (
           <Sparkles className="h-4 w-4" />
         )}
-        <span>{submitting ? '正在提交换人/换装任务…' : `执行${activeTaskMeta.label}`}</span>
+        <span>
+          {submitting
+            ? '正在提交换人/换装任务…'
+            : `执行${activeTaskMeta.label}`}
+        </span>
       </button>
 
       <ImageCropperModal
@@ -1187,7 +747,7 @@ export function CharacterStudioForm({
         sourceFilename={cropSource?.filename ?? 'ref.png'}
         onClose={closeCropper}
         onCroppedUpload={async (blob, filename) => {
-          const uploaded = await uploadBlobAsAsset(blob, filename);
+          const uploaded = await uploadStudioBlobAsAsset(blob, filename);
           const next = [...draft.refAssets];
           if (
             typeof cropSource?.replaceIndex === 'number' &&
@@ -1197,10 +757,7 @@ export function CharacterStudioForm({
           } else {
             next.push(uploaded);
           }
-          onChange({
-            ...draft,
-            refAssets: next.slice(0, maxRefs),
-          });
+          onChange({ ...draft, refAssets: next.slice(0, maxRefs) });
           notify({
             type: 'success',
             message: `已裁切并写入槽位 #${

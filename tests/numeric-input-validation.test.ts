@@ -74,20 +74,33 @@ describe('HTML5 number input stepMismatch regression guards', () => {
   });
 
   it('uses step=1 for custom video dims and step="any" for float inputs', () => {
-    const h3Form = fs.readFileSync(
-      path.join(repoRoot, 'src/components/studio/forms/minimax-h3-form.tsx'),
+    const h3Resolution = fs.readFileSync(
+      path.join(
+        repoRoot,
+        'src/components/studio/forms/minimax-h3/h3-resolution-controls.tsx',
+      ),
       'utf8',
     );
-    expect(h3Form).not.toMatch(/id="studio-minimax-width"[\s\S]{0,160}step=\{32\}/);
-    expect(h3Form).not.toMatch(/id="studio-minimax-height"[\s\S]{0,160}step=\{32\}/);
+    expect(h3Resolution).not.toMatch(/id="studio-minimax-width"[\s\S]{0,160}step=\{32\}/);
+    expect(h3Resolution).not.toMatch(/id="studio-minimax-height"[\s\S]{0,160}step=\{32\}/);
 
-    const charForm = fs.readFileSync(
-      path.join(repoRoot, 'src/components/studio/forms/character-studio-form.tsx'),
-      'utf8',
+    const charDir = path.join(
+      repoRoot,
+      'src/components/studio/forms/character-studio',
     );
-    expect(charForm).not.toMatch(/step=\{0\.05\}/);
-    expect(charForm).not.toMatch(/step=\{0\.5\}/);
-    expect(charForm).not.toMatch(/step=\{0\.1\}/);
+    const charFormSources = [
+      fs.readFileSync(
+        path.join(repoRoot, 'src/components/studio/forms/character-studio-form.tsx'),
+        'utf8',
+      ),
+      ...fs
+        .readdirSync(charDir)
+        .filter((file) => file.endsWith('.tsx'))
+        .map((file) => fs.readFileSync(path.join(charDir, file), 'utf8')),
+    ].join('\n');
+    expect(charFormSources).not.toMatch(/step=\{0\.05\}/);
+    expect(charFormSources).not.toMatch(/step=\{0\.5\}/);
+    expect(charFormSources).not.toMatch(/step=\{0\.1\}/);
 
     const genPanel = fs.readFileSync(
       path.join(repoRoot, 'src/components/director/generation-panel.tsx'),

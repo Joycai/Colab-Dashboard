@@ -1,20 +1,19 @@
 'use client';
 
 import { useState } from 'react';
+import { Crop, ImageIcon, Loader2, Sparkles } from 'lucide-react';
+import { useConsoleActions } from '@/components/console-provider';
 import {
-  ChevronDown,
-  Crop,
-  ImageIcon,
-  ImagePlus,
-  Loader2,
-  Sparkles,
-  Trash2,
-} from 'lucide-react';
+  MediaSlotCard,
+  MediaUploadDropzone,
+} from '@/components/studio/forms/media-slot-card';
+import { H3ImageAdvancedSection } from '@/components/studio/forms/minimax-h3-image/h3-image-advanced-section';
 import { normalizeGpuModel } from '@/components/studio/forms/shared';
 import {
   uploadStudioBlobAsAsset,
   useStudioCropper,
 } from '@/components/studio/forms/use-studio-media';
+import { ImageCropperModal } from '@/components/studio/image-cropper-modal';
 import { ApiClientError, apiRequest } from '@/lib/api-client';
 import type { MiniMaxH3AttentionMode } from '@/lib/schemas/deployment';
 import type {
@@ -24,8 +23,6 @@ import type {
   PublicStudioJob,
 } from '@/lib/schemas/studio';
 import { MINIMAX_H3_IMAGE_RESOLUTION_PRESETS } from '@/lib/studio/models/minimax-h3-image';
-import { useConsoleActions } from '@/components/console-provider';
-import { ImageCropperModal } from '@/components/studio/image-cropper-modal';
 
 export interface MiniMaxH3ImageFormDraft {
   mode: MiniMaxH3ImageStudioMode;
@@ -84,8 +81,6 @@ export function MiniMaxH3ImageForm({
     revokeOnClose: boolean;
   }>();
 
-  const uploadBlobAsAsset = uploadStudioBlobAsAsset;
-
   const handleFilesInput = async (fileList: FileList | null) => {
     if (!fileList || fileList.length === 0) return;
     const remaining = 16 - draft.refAssets.length;
@@ -109,7 +104,7 @@ export function MiniMaxH3ImageForm({
     try {
       const uploadedItems: PublicStudioAsset[] = [];
       for (const file of selected) {
-        const uploaded = await uploadBlobAsAsset(file, file.name);
+        const uploaded = await uploadStudioBlobAsAsset(file, file.name);
         uploadedItems.push(uploaded);
       }
       onChange({
@@ -130,23 +125,10 @@ export function MiniMaxH3ImageForm({
     }
   };
 
-  const openLocalCropper = (file: File | undefined) => {
-    if (!file) return;
-    const url = URL.createObjectURL(file);
-    setCropSource({
-      url,
-      filename: file.name,
-      revokeOnClose: true,
-    });
-  };
-
   const insertPictureTag = (indexOneBased: number) => {
     const tag = `<Picture ${indexOneBased}>`;
     const suffix = draft.prompt && !draft.prompt.endsWith(' ') ? ' ' : '';
-    onChange({
-      ...draft,
-      prompt: `${draft.prompt}${suffix}${tag}`,
-    });
+    onChange({ ...draft, prompt: `${draft.prompt}${suffix}${tag}` });
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -158,7 +140,6 @@ export function MiniMaxH3ImageForm({
       });
       return;
     }
-
     if (!comfyReady && !isMock) {
       notify({
         type: 'error',
@@ -167,12 +148,10 @@ export function MiniMaxH3ImageForm({
       });
       return;
     }
-
     if (!draft.prompt.trim()) {
       notify({ type: 'error', message: '请输入图片描述提示词。' });
       return;
     }
-
     if (draft.mode === 'edit' && draft.refAssets.length === 0) {
       notify({
         type: 'error',
@@ -221,7 +200,8 @@ export function MiniMaxH3ImageForm({
     } catch (err) {
       notify({
         type: 'error',
-        message: err instanceof ApiClientError ? err.message : '提交生图任务失败',
+        message:
+          err instanceof ApiClientError ? err.message : '提交生图任务失败',
       });
     } finally {
       setSubmitting(false);
@@ -245,7 +225,6 @@ export function MiniMaxH3ImageForm({
         </span>
       </div>
 
-      {/* Mode Switcher */}
       <div className="grid grid-cols-2 gap-1.5 rounded-xl border border-slate-200 bg-slate-50 p-1">
         {(
           [
@@ -256,18 +235,16 @@ export function MiniMaxH3ImageForm({
           <button
             key={item.id}
             type="button"
-            onClick={() => {
-              const nextWidth =
-                item.id === 't2i' && draft.width === 0 ? 2048 : draft.width;
-              const nextHeight =
-                item.id === 't2i' && draft.height === 0 ? 2048 : draft.height;
+            onClick={() =>
               onChange({
                 ...draft,
                 mode: item.id,
-                width: nextWidth,
-                height: nextHeight,
-              });
-            }}
+                width:
+                  item.id === 't2i' && draft.width === 0 ? 2048 : draft.width,
+                height:
+                  item.id === 't2i' && draft.height === 0 ? 2048 : draft.height,
+              })
+            }
             className={`rounded-lg px-2.5 py-1.5 text-xs font-medium whitespace-nowrap transition-colors ${
               draft.mode === item.id
                 ? 'bg-slate-900 text-white shadow-2xs'
@@ -279,7 +256,6 @@ export function MiniMaxH3ImageForm({
         ))}
       </div>
 
-      {/* Multi-reference image upload for Edit mode */}
       {draft.mode === 'edit' && (
         <div className="space-y-2">
           <div className="flex items-center justify-between gap-2">
@@ -294,7 +270,14 @@ export function MiniMaxH3ImageForm({
                 accept="image/png,image/jpeg,image/webp"
                 className="hidden"
                 onChange={(e) => {
-                  openLocalCropper(e.target.files?.[0]);
+                  const file = e.target.files?.[0];
+                  if (file) {
+                    setCropSource({
+                      url: URL.createObjectURL(file),
+                      filename: file.name,
+                      revokeOnClose: true,
+                    });
+                  }
                   e.target.value = '';
                 }}
               />
@@ -303,22 +286,18 @@ export function MiniMaxH3ImageForm({
 
           <div className="grid grid-cols-3 gap-2 sm:grid-cols-4">
             {draft.refAssets.map((asset, index) => (
-              <div
+              <MediaSlotCard
                 key={asset.id}
-                className="group relative overflow-hidden rounded-xl border border-slate-200 bg-slate-50"
-              >
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
-                  src={asset.url}
-                  alt={asset.filename}
-                  className="h-20 w-full object-cover"
-                />
-                {index === 0 && (
-                  <span className="absolute top-1 left-1 rounded bg-slate-900/80 px-1.5 py-0.5 text-[9px] font-semibold text-white">
-                    主图
-                  </span>
-                )}
-                <div className="flex items-center justify-between gap-1 bg-white px-1.5 py-1">
+                asset={asset}
+                imgClassName="h-20 w-full object-cover"
+                badge={
+                  index === 0 ? (
+                    <span className="absolute top-1 left-1 rounded bg-slate-900/80 px-1.5 py-0.5 text-[9px] font-semibold text-white">
+                      主图
+                    </span>
+                  ) : undefined
+                }
+                footerLeft={
                   <button
                     type="button"
                     onClick={() => insertPictureTag(index + 1)}
@@ -327,70 +306,44 @@ export function MiniMaxH3ImageForm({
                   >
                     &lt;Picture {index + 1}&gt;
                   </button>
-                  <div className="flex items-center gap-0.5">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setCropSource({
-                          url: asset.url,
-                          filename: asset.filename,
-                          revokeOnClose: false,
-                        })
-                      }
-                      title="裁切此图"
-                      className="rounded p-0.5 text-slate-500 hover:bg-slate-100 hover:text-slate-800"
-                    >
-                      <Crop className="h-3 w-3" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onChange({
-                          ...draft,
-                          refAssets: draft.refAssets.filter(
-                            (item) => item.id !== asset.id,
-                          ),
-                        })
-                      }
-                      title="移除"
-                      className="rounded p-0.5 text-rose-500 hover:bg-rose-50"
-                    >
-                      <Trash2 className="h-3 w-3" />
-                    </button>
-                  </div>
-                </div>
-              </div>
+                }
+                onCrop={() =>
+                  setCropSource({
+                    url: asset.url,
+                    filename: asset.filename,
+                    revokeOnClose: false,
+                  })
+                }
+                onRemove={() =>
+                  onChange({
+                    ...draft,
+                    refAssets: draft.refAssets.filter(
+                      (item) => item.id !== asset.id,
+                    ),
+                  })
+                }
+              />
             ))}
 
             {draft.refAssets.length < 16 && (
-              <label className="flex h-[106px] cursor-pointer flex-col items-center justify-center gap-1 rounded-xl border border-dashed border-slate-300 bg-slate-50/70 px-2 text-center text-[11px] text-slate-500 hover:border-slate-400 hover:bg-slate-100/70">
-                {uploading ? (
-                  <Loader2 className="h-4 w-4 animate-spin text-slate-700" />
-                ) : (
-                  <ImagePlus className="h-4 w-4 text-slate-600" />
-                )}
-                <span>添加参考图</span>
-                <input
-                  type="file"
-                  multiple
-                  accept="image/png,image/jpeg,image/webp"
-                  className="hidden"
-                  onChange={(e) => {
-                    void handleFilesInput(e.target.files);
-                    e.target.value = '';
-                  }}
-                />
-              </label>
+              <MediaUploadDropzone
+                heightClassName="h-[106px]"
+                uploading={uploading}
+                label="添加参考图"
+                multiple
+                onFilesSelected={(files) => void handleFilesInput(files)}
+              />
             )}
           </div>
           <p className="text-[11px] text-slate-500">
-            第 1 张（<code className="font-mono">&lt;Picture 1&gt;</code>）默认作为主编辑对象；在 Prompt 中使用{' '}
-            <code className="font-mono">&lt;Picture 1&gt;</code>、<code className="font-mono">&lt;Picture 2&gt;</code> 指代对应参考图。
+            第 1 张（<code className="font-mono">&lt;Picture 1&gt;</code>
+            ）默认作为主编辑对象；在 Prompt 中使用{' '}
+            <code className="font-mono">&lt;Picture 1&gt;</code>、
+            <code className="font-mono">&lt;Picture 2&gt;</code> 指代对应参考图。
           </p>
         </div>
       )}
 
-      {/* Prompt */}
       <div className="space-y-1.5">
         <label
           htmlFor="studio-minimax-img-prompt"
@@ -412,15 +365,12 @@ export function MiniMaxH3ImageForm({
         />
       </div>
 
-      {/* Resolution Presets */}
       <div className="space-y-1.5">
         <div className="flex items-center justify-between gap-2">
           <span className="text-xs font-semibold text-slate-800">
             画幅与原生高分辨率（推荐 2K~4K）
           </span>
-          <span className="text-[10px] text-slate-500">
-            自动对齐 32 倍数
-          </span>
+          <span className="text-[10px] text-slate-500">自动对齐 32 倍数</span>
         </div>
 
         <div className="grid grid-cols-2 gap-1.5">
@@ -483,104 +433,12 @@ export function MiniMaxH3ImageForm({
         </div>
       </div>
 
-      {/* Advanced Parameters */}
-      <div className="rounded-xl border border-slate-200 bg-slate-50/70">
-        <button
-          type="button"
-          aria-expanded={advancedOpen}
-          onClick={() => setAdvancedOpen((prev) => !prev)}
-          className="flex w-full items-center justify-between px-3 py-2 text-xs font-medium text-slate-700"
-        >
-          <span>高级参数（采样步数 / Sigma Shift / Seed / Attention）</span>
-          <ChevronDown
-            data-open={advancedOpen ? 'true' : 'false'}
-            className="disclosure-chevron h-3.5 w-3.5"
-          />
-        </button>
-
-        {advancedOpen && (
-          <div className="disclosure-panel grid grid-cols-2 gap-3 border-t border-slate-200 p-3 text-xs">
-            <div className="space-y-1">
-              <label className="font-medium text-slate-700">
-                采样步数（默认 6 步 CFG-1）
-              </label>
-              <input
-                type="number"
-                min={1}
-                max={30}
-                value={draft.steps}
-                onChange={(e) =>
-                  onChange({
-                    ...draft,
-                    steps: Math.min(
-                      30,
-                      Math.max(1, Number.parseInt(e.target.value, 10) || 6),
-                    ),
-                  })
-                }
-                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
-              />
-            </div>
-
-            <div className="space-y-1">
-              <label className="font-medium text-slate-700">
-                AuraFlow Shift（默认 6.0）
-              </label>
-              <input
-                type="number"
-                step="any"
-                min={1}
-                max={15}
-                value={draft.shift}
-                onChange={(e) =>
-                  onChange({
-                    ...draft,
-                    shift: Math.min(
-                      15,
-                      Math.max(1, Number.parseFloat(e.target.value) || 6),
-                    ),
-                  })
-                }
-                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
-              />
-            </div>
-
-            <div className="space-y-1">
-              <label className="font-medium text-slate-700">
-                随机种子（留空随机）
-              </label>
-              <input
-                type="number"
-                min={0}
-                max={2147483647}
-                value={draft.seedText}
-                onChange={(e) => onChange({ ...draft, seedText: e.target.value })}
-                placeholder="自动随机"
-                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
-              />
-            </div>
-
-            <div className="space-y-1">
-              <label className="font-medium text-slate-700">Attention 引擎</label>
-              <select
-                value={draft.attentionMode}
-                onChange={(e) =>
-                  onChange({
-                    ...draft,
-                    attentionMode: e.target.value as MiniMaxH3AttentionMode,
-                  })
-                }
-                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
-              >
-                <option value="sdpa-flash">PyTorch SDPA（稳定优先）</option>
-                <option value="scoped-sage">
-                  Scoped SageAttention（不兼容自动降级 SDPA）
-                </option>
-              </select>
-            </div>
-          </div>
-        )}
-      </div>
+      <H3ImageAdvancedSection
+        draft={draft}
+        onChange={onChange}
+        open={advancedOpen}
+        onToggle={() => setAdvancedOpen((prev) => !prev)}
+      />
 
       <button
         type="submit"
@@ -601,18 +459,14 @@ export function MiniMaxH3ImageForm({
         sourceFilename={cropSource?.filename ?? 'ref.png'}
         onClose={closeCropper}
         onCroppedUpload={async (blob, filename) => {
-          const uploaded = await uploadBlobAsAsset(blob, filename);
-          if (draft.refAssets.length < 16) {
-            onChange({
-              ...draft,
-              refAssets: [...draft.refAssets, uploaded],
-            });
-          } else {
-            onChange({
-              ...draft,
-              refAssets: [...draft.refAssets.slice(0, 15), uploaded],
-            });
-          }
+          const uploaded = await uploadStudioBlobAsAsset(blob, filename);
+          onChange({
+            ...draft,
+            refAssets:
+              draft.refAssets.length < 16
+                ? [...draft.refAssets, uploaded]
+                : [...draft.refAssets.slice(0, 15), uploaded],
+          });
           notify({
             type: 'success',
             message: `已裁切并添加到 <Picture ${Math.min(draft.refAssets.length + 1, 16)}>`,
