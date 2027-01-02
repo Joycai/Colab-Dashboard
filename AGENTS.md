@@ -28,7 +28,7 @@
 ### Next.js 应用结构（Plan 001 / Plan 002 / Plan 003 / Plan 004 已落地）
 
 - `src/app/`：Next.js App Router 页面与 Route Handlers（`src/app/api/**`、`/studio` 创作工坊、`/director` 视频导演工作台、`/llm` LLM OpenAI API 网关）。
-- `src/components/`：按功能域划分的 React UI 组件（CLI 状态、认证面板、算力卡片、运行实例列表、预设与 MiniMax-H3 / MiniMax-H3-Image / Qwen-Image-Edit-2511 / HF GGUF LLM 部署模板工作台、`studio/` 多模态视频、生图与换人换装一致性工作台、`director/` 本地视频项目导演工作台与 Three.js 3D 预演台、`llm/` OpenAI API 网关控制台）。
+- `src/components/`：按功能域划分的 React UI 组件（`console/` 3-Context 拆分与 `console-provider.tsx` 聚合入口、CLI 状态、认证面板、算力卡片、运行实例列表、`presets/` 含 `guide/` 共享部署指引与 `editor/` 模板编辑器子模块、`studio/forms/` 含公共原语及 `minimax-h3/` / `minimax-h3-image/` / `character-studio/` 分模型子表单、`director/` 含 `previs/` Three.js 预演台、`generation/` H3/MCP 生成台、`flow-relay/` 续拍面板、`mcp/` 服务配置与 `workspace/` 状态/布局子模块、`llm/` 网关运行时 Hook 与配置/端点/冒烟测试卡片）。
 - `src/server/colab/`：Google Colab CLI 二进制探测、子进程执行、输出脱敏与解析适配器（`real` / `mock`）。
 - `src/server/presets/`：本地预配置实例模板的原子化 JSON 持久化存储（含内置 `MiniMax-H3`、`MiniMax-H3-Image`、`Qwen-Image-Edit-2511`、`HF GGUF LLM`、`Gemma 4 31B Abliterated`、`Gemma 4 26B-A4B MoE` 与 `Gemma 4 26B-A4B Heretic` 创意写作部署模板增量播种）。
 - `src/server/runtime/`：跨领域共享运行时底座（统一回环端口/探活 `loopback.ts`、受管 SSH 隧道 `ssh-tunnel.ts`、交互式 `colab drivemount` `drive-mount-manager.ts` 与跨领域部署切换协调器 `session-deployment-coordinator.ts`）。

@@ -133,6 +133,7 @@ pnpm lint        # Run ESLint checks
 pnpm typecheck   # Run TypeScript type checking (tsc --noEmit)
 pnpm test        # Run Vitest unit, API, and CLI fixture tests
 pnpm test:watch  # Run Vitest in watch mode
+pnpm test:rust   # Run Tauri desktop Rust unit tests
 ```
 
 ---
@@ -184,18 +185,24 @@ colab-dashboard/
 │       └── system-overview.md        # Next.js architecture, API routes & data models
 ├── plans/
 │   └── README.md                     # Numbered milestone plans (001 ~ 004)
+├── scripts/                          # Desktop sidecar packaging and build scripts
+├── src-tauri/                        # Tauri v2 desktop shell (navigation/env_path/health/sidecar)
 ├── src/
-│   ├── app/                          # App Router pages (/, /instances, /presets, /studio, /llm) & API routes
-│   ├── components/                   # UI components across console, studio, and llm domains
+│   ├── app/                          # App Router pages (/, /instances, /presets, /studio, /director, /llm) & API routes
+│   ├── components/                   # Modular UI components across console, presets, studio, director, and llm domains
 │   ├── lib/
-│   │   ├── deployments/              # GPU-adaptive deployment generators (.py / .ipynb)
+│   │   ├── deployments/              # GPU-adaptive deployment generators (.py / .ipynb) & shared helpers
 │   │   ├── schemas/                  # Shared Zod validation contracts
 │   │   └── studio/                   # Multimodal Studio plugin registry & ComfyUI workflow builders
 │   └── server/
 │       ├── colab/                    # Colab CLI binary probe, runner, redaction & parsers (real / mock)
 │       ├── config/                   # Env config, custom CLI path persistence & Origin guard
+│       ├── director/                 # Project scanning, Blender GLB conversion, MCP & Flow relay
+│       ├── fs/                       # Serialized atomic JSON/file persistence helper
+│       ├── http/                     # Loopback/SSRF URL guard, Range 206 file stream & responses
 │       ├── llm/                      # llama-server orchestrator & local OpenAI SSH tunnel manager
 │       ├── presets/                  # Atomic JSON preset persistence & built-in templates
+│       ├── runtime/                  # Shared loopback, SSH tunnel, Drive mount & deployment switching
 │       └── studio/                   # ComfyUI client, SSH tunnel, Drive mount, job runner & asset store
 └── tests/                            # Unit tests, API route tests & CLI output fixtures
 ```
